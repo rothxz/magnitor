@@ -217,7 +217,6 @@ test "Quit and Force Quit ask first, and Cancel ends nothing"
   tap "proc-0"
   clock data
   expect tree missing "end-why"
-  expect tree missing "footer-primary"
   tap "open-actions"
   clock +200
   expect state panel == "item"
@@ -262,8 +261,8 @@ test "sorting and a search that matches nothing"
   clock data
   expect text "no-match" == "No process matches “no-such-process-here”."
 
-// Quit in the menu ends the row at once, with no inspector. The processes here are real, so
-// no test presses it on one that would end; Magnitor's own row has it disabled.
+// Quit in the Actions panel ends the row at once, with no inspector. The processes here are
+// real, so no test presses it on one that would end; Magnitor's own row has none.
 test "a right-click on a row opens its actions; Magnitor's own can't be quit there"
   clock +2000 real
   tap "status-item"
@@ -275,11 +274,29 @@ test "a right-click on a row opens its actions; Magnitor's own can't be quit the
   expect text "proc-name-0" == "Magnitor"
   tap "proc-0" contextmenu
   expect state aimedName == "Magnitor"
-  expect tree has "menu-open"
-  expect disabled "menu-quit"
-  expect disabled "menu-force"
+  expect state panel == "item"
+  expect tree has "item-open"
+  expect tree missing "item-quit"
+  expect tree missing "item-force"
 
-test "another user's process has Quit in its menu disabled"
+test "a row's actions turn App Group off and on"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-tasks"
+  clock data
+  expect state grouped == true
+  tap "proc-0" contextmenu
+  expect tree has "item-group-off"
+  tap "item-group-off"
+  clock data
+  expect state grouped == false
+  tap "proc-0" contextmenu
+  tap "item-group-on"
+  clock data
+  expect state grouped == true
+
+test "another user's process has no Quit in its actions"
   clock +2000 real
   tap "status-item"
   clock settle
@@ -288,9 +305,10 @@ test "another user's process has Quit in its menu disabled"
   type "search" "launchd"
   clock data
   tap "proc-0" contextmenu
-  expect disabled "menu-quit"
-  expect disabled "menu-force"
-  tap "menu-open"
+  expect state panel == "item"
+  expect tree missing "item-quit"
+  expect tree missing "item-force"
+  tap "item-open"
   clock data
   expect text "info-pid" == "1"
 
@@ -309,7 +327,6 @@ test "↑ and ↓ move the highlight, Enter opens it, and ⌘K opens its actions
   expect state highlighted == 0
   type "search" key "ArrowUp"
   expect state highlighted == 0
-  expect tree has "footer-primary"
   type "search" key "Meta+k"
   clock +200
   expect state aimedPid >= 0
@@ -441,10 +458,8 @@ test "Actions in the footer opens the row's panel, and Magnitor's own row has no
   clock data
   expect state highlighted == -1
   expect tree has "open-actions"
-  expect tree missing "footer-primary"
   type "search" "Magnitor"
   clock data
-  expect text "footer-primary-title" == "Show Info"
   tap "open-actions"
   clock +200
   expect state panel == "item"
@@ -456,7 +471,7 @@ test "Actions in the footer opens the row's panel, and Magnitor's own row has no
   expect tree missing "act-settings"
   type "root" key "Meta+k"
   expect state actionsOpen == false
-  tap "footer-primary"
+  type "search" key "Enter"
   clock data
   expect state listKeys == false
 
@@ -469,15 +484,12 @@ test "Storage's rows: ↑ and ↓ move the highlight, Return opens a folder, ⌘
   tap "tab-storage"
   clock data
   expect tree has "footer-pill"
-  expect tree missing "footer-primary"
   type "root" key "ArrowDown"
   expect state storeLitKey == "dev"
-  expect text "footer-primary-title" == "Show Developer Files"
   type "root" key "ArrowDown"
   expect state storeLitKey == "derived"
   type "root" key "ArrowDown"
   expect state storeLitKey == "caches"
-  expect text "footer-primary-title" == "Show Contents"
   type "root" key "Meta+k"
   expect state panel == "item"
   expect text "actions-item" == "App caches"
@@ -495,7 +507,6 @@ test "Storage's rows: ↑ and ↓ move the highlight, Return opens a folder, ⌘
   clock data
   expect text "folder-name" == "App caches"
   type "root" key "ArrowDown"
-  expect text "footer-primary-title" == "Show in Finder"
   type "root" key "Escape"
   expect state opened == ""
   expect state storeLitKey == "caches"
@@ -888,7 +899,6 @@ test "a server's details, where Stop asks first and Cancel stops nothing"
   expect text "port-folder" == "~/Projects/web"
   expect text "port-command" == "node node_modules/.bin/vite --port 3000"
   expect tree missing "port-exposed-note"
-  expect tree missing "footer-primary"
   tap "open-actions"
   clock +200
   expect state itemKind == "portDetail"
@@ -1045,10 +1055,8 @@ test "Return chooses the highlighted developer file, and ⌃X moves it alone to 
   tap "dev-card"
   tap "clean-none"
   type "root" key "ArrowDown"
-  expect text "footer-primary-title" == "Select"
   type "root" key "Enter"
   expect text "clean-chosen" == "98 KB"
-  expect text "footer-primary-title" == "Deselect"
   type "root" key "ArrowDown"
   type "root" key "Enter"
   expect text "clean-chosen" == "164 KB"
@@ -1063,6 +1071,19 @@ test "Return chooses the highlighted developer file, and ⌃X moves it alone to 
   type "root" key "Escape"
   expect state cleaning == false
   expect state storeLitKey == "dev"
+
+test "a right-click on a server row opens its Actions panel"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-ports"
+  clock data
+  tap "port-0-open" contextmenu
+  expect state panel == "item"
+  expect state portSelected == "4242:3000"
+  expect text "actions-item" == "vite"
+  expect tree has "item-browse"
+  expect tree has "item-stop"
 
 test "↑ and ↓ move through Ports, Enter opens a server, and ⌘K opens its actions"
   clock +2000 real
@@ -1083,7 +1104,6 @@ test "↑ and ↓ move through Ports, Enter opens a server, and ⌘K opens its a
   expect text "port-number" == "5432"
   tap "port-back"
   expect state portAt == 1
-  expect text "footer-primary-title" == "Show Details"
   type "root" key "Meta+k"
   expect state aimedServerPort == 5432
   expect state panel == "item"

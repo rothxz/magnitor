@@ -11,8 +11,8 @@
 // Glass on macOS 26 and later). A folder's row opens its contents in the popover.
 //
 // The popover's footer is Raycast's: on the left a round button opens the app menu (its own
-// commands and Magnitor Remote's), on the right a pill runs the highlighted row's primary
-// command (Return) and opens its Actions (⌘K). Settings (⌘,) is the Mac's Settings window: a
+// commands and Magnitor Remote's), on the right a pill opens the highlighted row's Actions
+// (⌘K); Return runs its primary command. Settings (⌘,) is the Mac's Settings window: a
 // keyboard shortcut that opens the popover from any app, what the menu bar item shows, the
 // desktop widget (app.json's `widgets`, drawn by `BoardWidget`: the blocks the person chose,
 // from the reading `saveWidget` keeps and GitHub's and JSON addresses' answers) and alerts, a
@@ -480,8 +480,8 @@ fn trayIconName(icon: string): string = icon == "gauge" ? "Gauge" : icon == "cpu
 // `item-` rows a process's (`kind` "proc", an app's when `group`) or a server's ("port"), or
 // those of the app ("app"), the process ("info") or the server ("portDetail") a details page
 // shows.
-fn actionTitle(id: string, kind: string, group: bool, code: string, latest: string): string = id == "act-share" ? "Share with iPhone" : id == "act-pair" ? "Pair an iPhone…" : id == "act-copy-code" ? `Copy Pairing Code ${code}` : id == "act-control" ? "Allow Control from iPhone" : id == "act-stop-share" ? "Stop Sharing" : id == "act-update" ? `Update to ${latest}…` : id == "act-settings" ? "Settings…" : id == "act-quit" ? "Quit Magnitor" : id == "item-open" ? (kind == "slice" ? "Show Contents" : kind == "devcard" ? "Show Developer Files" : kind == "file" ? "Show in Finder" : kind == "dev" ? (group ? "Deselect" : "Select") : kind == "cmd" ? (group ? "Run…" : "Copy Command") : kind == "port" ? "Show Details" : group ? "Show Processes" : "Show Info") : id == "item-browse" ? "Open in Browser" : id == "item-reveal" ? (kind.startsWith("port") ? "Show Folder in Finder" : "Show in Finder") : id == "item-copy" ? "Copy Path" : id == "item-copy-url" ? "Copy URL" : id == "item-copy-command" ? "Copy Command" : id == "item-quit" ? "Quit" : id == "item-stop" ? "Stop" : id == "item-force" ? (kind.startsWith("port") ? "Force Stop" : "Force Quit") : id == "item-restart" ? "Restart" : id == "item-quit-all" ? "Quit All" : id == "item-force-all" ? "Force Quit All" : id == "item-force-restart" ? "Force Restart" : id == "item-trash" ? "Move to Trash" : id == "item-rescan" ? "Measure Again" : ""
-fn actionIcon(id: string, kind: string, flag: bool): string = id == "act-share" ? "symbol:smartphone" : id == "act-pair" ? "symbol:add" : id == "act-copy-code" ? "symbol:copy" : id == "act-control" ? "symbol:adjust" : id == "act-stop-share" ? "symbol:stop" : id == "act-update" ? "symbol:install" : id == "act-settings" ? "symbol:settings" : id == "act-quit" ? "symbol:sign-out" : id == "item-open" ? (kind == "file" ? "symbol:search" : kind == "slice" or kind == "devcard" ? "symbol:list" : kind == "dev" ? "symbol:checkmark" : kind == "cmd" ? (flag ? "symbol:play" : "symbol:copy") : "symbol:info") : id == "item-browse" ? "symbol:link" : id == "item-reveal" ? "symbol:document" : id == "item-copy" or id == "item-copy-url" or id == "item-copy-command" ? "symbol:copy" : id == "item-quit" or id == "item-quit-all" ? "symbol:close" : id == "item-stop" ? "symbol:stop" : id == "item-force" or id == "item-force-all" ? "symbol:alert" : id == "item-restart" or id == "item-force-restart" or id == "item-rescan" ? "symbol:refresh" : id == "item-trash" ? "symbol:delete" : ""
+fn actionTitle(id: string, kind: string, group: bool, code: string, latest: string): string = id == "act-share" ? "Share with iPhone" : id == "act-pair" ? "Pair an iPhone…" : id == "act-copy-code" ? `Copy Pairing Code ${code}` : id == "act-control" ? "Allow Control from iPhone" : id == "act-stop-share" ? "Stop Sharing" : id == "act-update" ? `Update to ${latest}…` : id == "act-settings" ? "Settings…" : id == "act-quit" ? "Quit Magnitor" : id == "item-open" ? (kind == "slice" ? "Show Contents" : kind == "devcard" ? "Show Developer Files" : kind == "file" ? "Show in Finder" : kind == "dev" ? (group ? "Deselect" : "Select") : kind == "cmd" ? (group ? "Run…" : "Copy Command") : kind == "port" ? "Show Details" : group ? "Show Processes" : "Show Info") : id == "item-browse" ? "Open in Browser" : id == "item-reveal" ? (kind.startsWith("port") ? "Show Folder in Finder" : "Show in Finder") : id == "item-copy" ? "Copy Path" : id == "item-copy-url" ? "Copy URL" : id == "item-copy-command" ? "Copy Command" : id == "item-quit" ? "Quit" : id == "item-stop" ? "Stop" : id == "item-force" ? (kind.startsWith("port") ? "Force Stop" : "Force Quit") : id == "item-restart" ? "Restart" : id == "item-quit-all" ? "Quit All" : id == "item-force-all" ? "Force Quit All" : id == "item-force-restart" ? "Force Restart" : id == "item-trash" ? "Move to Trash" : id == "item-rescan" ? "Measure Again" : id == "item-group-on" ? "Enable App Group" : id == "item-group-off" ? "Disable App Group" : ""
+fn actionIcon(id: string, kind: string, flag: bool): string = id == "act-share" ? "symbol:smartphone" : id == "act-pair" ? "symbol:add" : id == "act-copy-code" ? "symbol:copy" : id == "act-control" ? "symbol:adjust" : id == "act-stop-share" ? "symbol:stop" : id == "act-update" ? "symbol:install" : id == "act-settings" ? "symbol:settings" : id == "act-quit" ? "symbol:sign-out" : id == "item-open" ? (kind == "file" ? "symbol:search" : kind == "slice" or kind == "devcard" ? "symbol:list" : kind == "dev" ? "symbol:checkmark" : kind == "cmd" ? (flag ? "symbol:play" : "symbol:copy") : "symbol:info") : id == "item-browse" ? "symbol:link" : id == "item-reveal" ? "symbol:document" : id == "item-copy" or id == "item-copy-url" or id == "item-copy-command" ? "symbol:copy" : id == "item-quit" or id == "item-quit-all" ? "symbol:close" : id == "item-stop" ? "symbol:stop" : id == "item-force" or id == "item-force-all" ? "symbol:alert" : id == "item-restart" or id == "item-force-restart" or id == "item-rescan" ? "symbol:refresh" : id == "item-trash" ? "symbol:delete" : id == "item-group-on" or id == "item-group-off" ? "symbol:sf/square.stack.3d.up" : ""
 // The section a row sits in: the app's own, Magnitor Remote's, an item's primary action (under
 // its name, as Raycast's), its others, and what ends it.
 fn actionSection(id: string): string = id == "act-update" or id == "act-settings" or id == "act-quit" ? "app" : id.startsWith("act-") ? "remote" : id == "item-quit" or id == "item-stop" or id == "item-force" or id == "item-restart" or id == "item-quit-all" or id == "item-force-all" or id == "item-force-restart" or id == "item-trash" ? "danger" : id == "item-open" ? "primary" : "item"
@@ -659,7 +659,7 @@ style ActionsCard
   width = "19.5rem"
   backgroundMaterial = "glass"
   -exact-glass-tint = "light-dark(rgba(255,255,255,0.4), rgba(58,60,68,0.4))"
-  border-radius = 18
+  border-radius = 14
   border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.14))"
   box-shadow = "0 6px 14px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.2)"
 
@@ -701,8 +701,8 @@ style PanelSection
   font = "-exact-footnote"
   font-weight = 500
   color = "-exact-secondary-label"
-  padding-top = 5
-  padding-bottom = 5
+  padding-top = 4
+  padding-bottom = 4
   padding-left = 8
 
 // A row's symbol: outlined, in the row's colour, as Raycast's.
@@ -722,7 +722,7 @@ style PanelTitle
   overflow = "hidden"
   text-overflow = "ellipsis"
 
-// A row: 36pt tall, as Raycast's (border-box: the padding is inside it), its title left, a soft
+// A row: 32pt tall, as Raycast's (border-box: the padding is inside it), its title left, a soft
 // rounded fill while highlighted or under the pointer.
 style PanelRow
   display = "flex"
@@ -731,12 +731,12 @@ style PanelRow
   justify-content = "flex-start"
   box-sizing = "border-box"
   gap = 10
-  min-height = 36
-  padding-top = 4
-  padding-bottom = 4
+  min-height = 32
+  padding-top = 3
+  padding-bottom = 3
   padding-left = 8
   padding-right = 8
-  border-radius = 8
+  border-radius = 10
   :hover
     background-color = "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))"
 
@@ -1122,7 +1122,8 @@ component Magnitor
   derive appRows = (updateReady ? ["act-update"] : []).concat(["act-settings", "act-quit"]).concat(shareOn ? [shareCode != "" and shareCodeValid ? "act-copy-code" : "act-pair", "act-control", "act-stop-share"] : ["act-share"])
   // A process's: Quit and Force Quit only for the person's own (never Magnitor's), as the
   // inspector allows. A server's, while it still listens.
-  derive procRows = ["item-open"].concat(aimedApp != "" ? ["item-reveal", "item-copy"] : []).concat(aimedMine ? ["item-quit", "item-force"] : [])
+  // App Group: the list's Apps/Processes switch, as the column heading flips it.
+  derive procRows = ["item-open"].concat(aimedApp != "" ? ["item-reveal", "item-copy"] : []).concat([grouped ? "item-group-off" : "item-group-on"]).concat(aimedMine ? ["item-quit", "item-force"] : [])
   derive portItemRows = aimedServer.map(s => ["item-open"].concat(s.url != "" ? ["item-browse", "item-copy-url"] : []).concat(s.dir != "" ? ["item-reveal"] : []).concat(["item-copy-command", "item-stop", "item-force"])).flat()
   // A details page's, in place of its buttons: an app's (its main process or every one, and
   // Restart, while the person may end it) and one process's (Quit and Force Quit only for the
@@ -1150,7 +1151,6 @@ component Magnitor
   // A details page (an app's, one process's or a server's) has its own Actions, and no primary.
   derive detailKeys = shown and tab == "tasks" and top(nav).name == "home"
   derive itemContext = listKeys and tasks.processes.length > 0 ? "proc" : portKeys and portRows.length > 0 ? "port" : storeKeys and storeRows.length > 0 ? "store" : detailKeys and inspected != -1 and infoReady and info.found and infoDetailRows.length > 0 ? "info" : detailKeys and inspected == -1 and inspectedApp != "" and appReady and appInfo.found ? "app" : shown and tab == "ports" and portPid != -1 and openedServer.length > 0 and top(nav).name == "home" ? "portDetail" : ""
-  derive primaryTitle = itemContext == "proc" and highlighted != -1 ? (match tasks.processes.at(highlighted) { case some(p) => actionTitle("item-open", "proc", p.group, "", ""), case none => "" }) : itemContext == "port" and portAt != -1 ? "Show Details" : itemContext == "store" and storeLitKey != "" ? actionTitle("item-open", rowKind(storeLitKey, storeScreen), storeFlag(storeLitKey, devItems, flipped, devCmds.commands), "", "") : ""
   derive updateFooter = updateNote != "" ? updateNote : update.available and not update.canInstall ? "This copy can’t update itself. Download the new version from Magnitor’s GitHub releases." : autoUpdate ? "Magnitor checks GitHub for a new version at launch and every six hours." : "Magnitor checks for a new version only when you ask."
 
   // Recording a shortcut in Settings, and why a press made none.
@@ -1381,7 +1381,7 @@ component Magnitor
       openPanel("item")
     else
       openPanel("app")
-  // The footer's primary command: Return on the highlighted row.
+  // Return on the highlighted row: its primary command.
   action openHighlighted
     if itemContext == "proc"
       match tasks.processes.at(highlighted)
@@ -1469,6 +1469,8 @@ component Magnitor
         endAimed("quit")
       else if id == "item-force"
         endAimed("force")
+      else if id == "item-group-on" or id == "item-group-off"
+        toggleGrouped()
     else
       match aimedServer.at(0)
         case some(s)
@@ -1849,6 +1851,11 @@ component Magnitor
     aimedGroup = group
     aimedMine = mine
     selected = pid
+  // A right-click on a process row: its Actions panel, as ⌘K on the highlighted row opens it.
+  action aimProc(pid: number, app: string, name: string, group: bool, mine: bool)
+    aim(pid, app, name, group, mine)
+    itemKind = "proc"
+    openPanel("item")
   action openAimed
     if aimedGroup
       inspectedApp = aimedApp
@@ -2285,9 +2292,13 @@ component Magnitor
     portPid = -1
     portNumber = -1
     portEnding = ""
+  // A right-click on a server row: its Actions panel, as ⌘K on the highlighted row opens it.
   action aimPort(pid: number, port: number)
     aimedServerPid = pid
     aimedServerPort = port
+    portSelected = `${pid}:${port}`
+    itemKind = "port"
+    openPanel("item")
   action toggleOthers
     othersShown = not othersShown
   action openLink(url: string)
@@ -2660,10 +2671,10 @@ component Magnitor
                           text "% CPU" font="-exact-caption1" color="-exact-secondary-label" font-weight=(sort == "cpu" ? 700 : 400) width="3.5rem" text-align="right" aria-hidden=true
                           text "Memory" font="-exact-caption1" color="-exact-secondary-label" font-weight=(sort == "memory" ? 700 : 400) width="5rem" text-align="right" aria-hidden=true
                         for p, i in tasks.processes key=p.pid
-                          // A row opens the process's inspector; a right-click its actions menu.
+                          // A row opens the process's inspector; a right-click its Actions panel.
                           // Its name, and under it, dimmer, its process number and user (an app's
                           // count of processes).
-                          button id=`proc-row-${p.pid}` press=openRow(p.pid, p.app, p.group) contextmenu=aim(p.pid, p.app, p.name, p.group, p.mine) contextPopover="proc-menu" aria-label=rowLabel(p) class=(i == highlighted ? ListRowLit : ListRow) testId=`proc-${i}`
+                          button id=`proc-row-${p.pid}` press=openRow(p.pid, p.app, p.group) contextmenu=aimProc(p.pid, p.app, p.name, p.group, p.mine) aria-label=rowLabel(p) class=(i == highlighted ? ListRowLit : ListRow) testId=`proc-${i}`
                             ProcIcon(app=p.app, icon=iconAt(procIcons, i), id=`proc-icon-${i}`)
                             column flex=1 min-width=0 gap=1 text-align="left"
                               text p.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`proc-name-${i}`
@@ -2677,21 +2688,6 @@ component Magnitor
                             text tasks.matchCpu font-weight=600 font-variant-numeric="tabular-nums" width="3.5rem" text-align="right" testId="match-cpu"
                             text tasks.matchMemory font-weight=600 font-variant-numeric="tabular-nums" width="5rem" text-align="right" testId="match-memory"
                       text countText(tasks.count, tasks.more) font="-exact-caption1" color="-exact-secondary-label" text-align="center" testId="count"
-                      // A row's actions, as Raycast's action panel: a right-click opens it at the
-                      // pointer, ⌘K on the highlighted row.
-                      column id="proc-menu" popover="auto" role="menu" aria-label=aimedName testId="proc-menu"
-                        button press=openAimed popovertarget="proc-menu" popovertargetaction="hide" testId="menu-open"
-                          text (aimedGroup ? "Show Processes" : "Show Info")
-                        if aimedApp != ""
-                          button press=showInFinder(aimedApp) popovertarget="proc-menu" popovertargetaction="hide" testId="menu-reveal"
-                            text "Show in Finder"
-                          button press=copyPath(aimedApp) popovertarget="proc-menu" popovertargetaction="hide" testId="menu-copy"
-                            text "Copy Path"
-                        hr
-                        button press=endAimed("quit") disabled=(not aimedMine) popovertarget="proc-menu" popovertargetaction="hide" testId="menu-quit"
-                          text "Quit"
-                        button press=endAimed("force") disabled=(not aimedMine) destructive=true popovertarget="proc-menu" popovertargetaction="hide" testId="menu-force"
-                          text "Force Quit"
               else if inspected == -1
                 // One app's processes together: its totals, its actions, and each process.
                 row align-items="center" gap=6 padding-left=8 padding-right=16 padding-bottom=6
@@ -2801,26 +2797,6 @@ component Magnitor
                               for s, i in otherServers key=`${s.pid}:${s.port}`
                                 PortRow(server=s, first=(i == 0), lit=(portKey(s) == portSelected), id=`other-${i}`, open=openPort(s.pid, s.port), aim=aimPort(s.pid, s.port), browse=openLink(s.url), stop=stopServer(s.pid, s.port, false))
                       text (tray ? "Lists the ports your own processes opened. The system’s services and Docker’s published ports are root’s, so they aren’t listed." : "Lists the ports your own processes opened. macOS’s own services need an administrator to see.") font="-exact-caption1" color="-exact-tertiary-label" text-align="center" padding-top=4 testId="ports-note"
-                    // A row's actions, as Activity's: a right-click opens them at the pointer.
-                    column id="port-menu" popover="auto" role="menu" aria-label="Server" testId="port-menu"
-                      for s in aimedServer key=`${s.pid}:${s.port}`
-                        button id="port-menu-first" press=openPort(s.pid, s.port) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-info"
-                          text "Show Details"
-                        if s.url != ""
-                          button press=openLink(s.url) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-open"
-                            text "Open in Browser"
-                          button press=copyUrl(s.url) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-copy-url"
-                            text "Copy URL"
-                        if s.dir != ""
-                          button press=showInFinder(s.dir) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-reveal"
-                            text "Show Folder in Finder"
-                        button press=copyCommand(s.command) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-copy-command"
-                          text "Copy Command"
-                        hr
-                        button press=stopServer(s.pid, s.port, false) popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-stop"
-                          text "Stop"
-                        button press=stopServer(s.pid, s.port, true) destructive=true popovertarget="port-menu" popovertargetaction="hide" testId="port-menu-force"
-                          text "Force Stop"
               else
                 // One server: its port as the screen's number, where it listens, what runs it.
                 row align-items="center" gap=6 padding-left=8 padding-right=16 padding-bottom=6
@@ -2859,8 +2835,8 @@ component Magnitor
                         text portNotice font="-exact-footnote" color="-exact-secondary-label" testId="port-detail-notice"
             // The footer, as Raycast's: on the left a round glass button, Magnitor's mark, which
             // opens the app menu (Settings, Quit, Magnitor Remote), and what Magnitor has to say;
-            // on the right, while a row can be acted on, one glass pill of what Return does to
-            // the highlighted row and Actions (⌘K), that row's panel. Settings keeps its chord
+            // on the right, while a row can be acted on, one glass pill: Actions (⌘K), the
+            // highlighted row's panel. Settings keeps its chord
             // (⌘,) on a link that stays on screen, drawn as nothing: the menu shows it. It floats
             // over the list's foot, as Raycast's: each list fades out under it (`mask-image`) and
             // leaves room to scroll its last row clear; only its controls take a click.
@@ -2870,11 +2846,7 @@ component Magnitor
               button press=toggleMenu aria-label="Magnitor" aria-expanded=(panel == "app") aria-controls="actions" class=FooterRound pointer-events="auto" testId="open-menu"
                 image trayIconSymbol(trayIcon) font="-exact-footnote" color="-exact-label"
               row flex=1 min-width=0 gap=6 align-items="center"
-                // A new version that this copy can install: Settings has Install and Relaunch.
-                if updateReady
-                  link href="/settings" target="settings" pointer-events="auto" testId="update-available"
-                    text `Update to ${update.latest}` font="-exact-footnote" font-weight=600 color="-exact-system-blue"
-                else if shareOn and shareCode != "" and shareCodeValid
+                if shareOn and shareCode != "" and shareCodeValid
                   text `Pairing code ${shareCode}` font="-exact-footnote" color="-exact-secondary-label" font-variant-numeric="tabular-nums" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="footer-status"
                 else if shareOn
                   text (shareController != "" ? `${shareController} is in control` : "Sharing with iPhone") font="-exact-footnote" color=(shareController != "" ? "-exact-system-orange" : "-exact-secondary-label") white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="footer-status"
@@ -2882,11 +2854,6 @@ component Magnitor
                   text "" testId="footer-status"
               if itemContext != ""
                 row class=FooterPill pointer-events="auto" testId="footer-pill"
-                  if primaryTitle != ""
-                    button press=openHighlighted class=FooterCommand testId="footer-primary"
-                      text primaryTitle font="-exact-footnote" font-weight=600 color="-exact-label" white-space="nowrap" testId="footer-primary-title"
-                      Keys(keys="↵")
-                    column width=1 height=14 background-color="-exact-separator" aria-hidden=true
                   button press=toggleActions aria-label="Actions" aria-expanded=(panel == "item") aria-controls="actions" class=FooterCommand testId="open-actions"
                     text "Actions" font="-exact-footnote" font-weight=500 color="-exact-secondary-label"
                     Keys(keys="⌘ K")
@@ -2901,10 +2868,10 @@ component Magnitor
             if panelMounted
               column id="actions" aria-label=(panelKind == "app" ? "Magnitor" : `Actions for ${itemTitle}`) aria-hidden=(not actionsOpen) inert=(not actionsOpen) class=ActionsCard left=(panelKind == "item" ? "auto" : 8) right=(panelKind == "item" ? 8 : "auto") opacity=fadeOpacity testId="actions"
                 scroll max-height="24rem" scrollbar-width="none"
-                  column padding=8 gap=0
+                  column padding=6 gap=0
                     for sec, si in panelSections key=sec
                       if si > 0
-                        column height=1 margin-top=6 margin-bottom=6 margin-left=2 margin-right=2 background-color="light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.1))" aria-hidden=true
+                        column height=1 margin-top=4 margin-bottom=4 margin-left=2 margin-right=2 background-color="light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.1))" aria-hidden=true
                       if sec == "app"
                         text (update.current != "" ? `Magnitor v${update.current}` : "Magnitor") class=PanelSection testId="actions-app"
                       else if sec == "remote"
@@ -3261,7 +3228,7 @@ component Field
       text value flex=1 min-width=0 text-align="right" font-variant-numeric="tabular-nums" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=id
 
 // A server's row in Ports: its port as the row's number, what runs it and where, and Open in
-// Browser and Stop at its end. A right-click opens its actions (`port-menu`).
+// Browser and Stop at its end. A right-click opens its Actions panel.
 component PortRow
   props
     server: Server
@@ -3275,7 +3242,7 @@ component PortRow
     stop: action
   view
     row class=(lit ? ListRowLit : ListRow) gap=4 padding-right=4 testId=id
-      button id=`port-row-${server.pid}-${server.port}` press=open contextmenu=aim contextPopover="port-menu" aria-label=portLabel(server) display="flex" flex-direction="row" gap=8 align-items="center" flex=1 min-width=0 testId=`${id}-open`
+      button id=`port-row-${server.pid}-${server.port}` press=open contextmenu=aim aria-label=portLabel(server) display="flex" flex-direction="row" gap=8 align-items="center" flex=1 min-width=0 testId=`${id}-open`
         // Its name, and under it its port (blue for a development server's), then the rest.
         column flex=1 min-width=0 gap=1 text-align="left"
           text server.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`

@@ -4,7 +4,7 @@
   "scripts": {
     "build": "bun exact.mjs web-build --out dist",
     "start": "bun exact.mjs serve dist",
-    "dev": "EXACT_IDENTITY=3175222776412EC2B22A377E32824DCB3A438AE6 bun exact.mjs mac --run",
+    "dev": "EXACT_IDENTITY=- bun exact.mjs mac --run",
     "dev:linux": "bun exact.mjs linux && ./target/host-dev/magnitor-linux",
     "eas:build":"cd remote && bunx eas build -p ios --profile exact",
     "eas:submit":"cd remote && bunx eas submit -p ios --profile exact --latest",

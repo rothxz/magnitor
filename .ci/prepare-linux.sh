@@ -37,7 +37,8 @@ fi
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
 pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
-triple=x86_64-unknown-linux-gnu
+# The runner's own architecture: x86_64 on ubuntu-24.04, aarch64 on ubuntu-24.04-arm.
+triple="$(uname -m)-unknown-linux-gnu"
 rustup toolchain install "$pin" --profile minimal --target "$triple"
 rustup default "$pin"
 cargo +"$pin" run --locked --manifest-path "$EXACT/vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml" -- --target "$triple"

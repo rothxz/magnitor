@@ -306,7 +306,7 @@ test "a Mac that doesn’t answer can't be paired, and a paired one that stops a
   clock data
   expect tree has "retry"
 
-test "Control sets the Mac's volume, mutes it and locks it; Apps opens an app"
+test "Control sets the Mac's volume, mutes it and locks it; Apps shows an app's window"
   prefer permission.local-network granted
   clock +10
   clock settle
@@ -344,13 +344,21 @@ test "Control sets the Mac's volume, mutes it and locks it; Apps opens an app"
   clock data
   expect text "apps-title" == "Apps"
   expect tree has "open-notes"
-  expect text "apps-note" == "10 apps on Studio. A tap opens one, or brings it to the front."
+  expect text "apps-note" == "10 apps on Studio. A tap opens one and shows its window here."
   type "app-search" "saf"
   expect tree has "open-safari"
   expect tree missing "open-notes"
+  // A tap shows the app's window on its own screen, held sideways, with no tab bar; until a
+  // frame comes, a card says what's happening. Back leaves it.
   tap "open-safari"
-  clock data
-  expect state controlled.ok == true
+  clock settle
+  expect state here == "window"
+  expect state windowPath == "/Applications/Safari.app"
+  expect state windowName == "Safari"
+  expect tree has "window-status"
+  back
+  clock settle
+  expect state here == "apps"
   type "app-search" "nothing-like-it"
   expect tree has "no-app"
 
@@ -417,6 +425,49 @@ test "the Trackpad moves the Mac's pointer, clicks, and holds Left for a drag"
   expect tree missing "pointer-error"
   // The bar's Back still goes back (a swipe back is iOS's alone, refused over the pad).
   back
+  clock settle
+  expect state here == "control"
+
+test "Screen shows the Mac's whole screen, with keys that type on it"
+  prefer permission.local-network granted
+  clock +10
+  clock settle
+  type "address" "127.0.0.1:47899"
+  tap "add-address"
+  type "code" "TEST-CODE"
+  tap "connect"
+  clock data
+  clock +1000
+  clock settle
+  clock data
+  tap "open-screen"
+  clock settle
+  expect state here == "screen"
+  expect state windowApp == ":desktop"
+  expect state windowName == "Screen"
+  // The picture has the whole screen; the floating button opens the actions.
+  expect tree missing "screen-keys"
+  tap "screen-tools"
+  expect tree has "screen-keys"
+  // Its keys go to the Mac in order; a held ⌘ goes with the next key, then lets go.
+  tap "screen-escape"
+  clock data
+  expect state pointed.message == "typed escape"
+  tap "screen-command"
+  expect state screenCommand == true
+  tap "screen-tab"
+  clock data
+  expect state screenCommand == false
+  expect state pointed.message == "typed c+tab"
+  tap "screen-spotlight"
+  clock data
+  expect state pointed.message == "typed c+space"
+  // The keyboard closes the actions for room; Close leaves.
+  tap "screen-keyboard"
+  expect state screenKeyboard == true
+  expect tree missing "screen-keys"
+  tap "screen-tools"
+  tap "screen-close"
   clock settle
   expect state here == "control"
 

@@ -7,7 +7,10 @@
 // - Monitor: the Mac's load with its recent history, and its busiest processes, which it can
 //   search and quit (a row's swipe: Quit at once, Force Quit after asking).
 // - Apps: the apps in the Mac's Applications folders as Launchpad shows them, a grid of their icons
-//   (asked of the Mac once and kept, app.ts's `appIcons`), each opened with a tap.
+//   (asked of the Mac once and kept, app.ts's `appIcons`). A tap opens one on the Mac and shows its
+//   window here, live, with the phone held sideways: the `mac-window` view
+//   (modules/apple/MacWindow.swift, modules/android/Modules.kt) streams it, sealed for this phone,
+//   by a request app.ts signs (`windowTicket`). A browser has no view; there the screen says so.
 // Control and Apps need Magnitor's Settings › iPhone › Allow Control from iPhone (else the Mac
 // answers "off").
 //
@@ -32,12 +35,14 @@ use Badge, EmptyState, RingProgress from "exact:content"
 routes nav
   tab control "/"
     trackpad "/trackpad"
+    screen "/screen"
     controlSettings "/settings"
   tab monitor "/monitor"
     proc "/monitor/proc/:pid"
     group "/monitor/app/:app"
     monitorSettings "/monitor/settings"
   tab apps "/apps"
+    window "/apps/window/:app"
     appsSettings "/apps/settings"
 
 // One row of the Mac's Activity Monitor: a process, or an app's processes together (`group`,
@@ -157,6 +162,18 @@ shape Controls
   status: string
   message: string
 
+// A signed request for an app's window, for the `mac-window` view to send (app.ts's
+// `windowTicket`): the Mac's origin, the path and query as signed (`path`), the Authorization header, and
+// the view's key it was signed for. `status` is "" when made, else "offline" or "code" as
+// Activity's, with `message`.
+shape WindowTicket
+  origin: string
+  path: string
+  auth: string
+  key: string
+  status: string
+  message: string
+
 fn macName(id: string): string = id.startsWith("svc:") or id.startsWith("addr:") ? id.slice(id.indexOf(":") + 1) : id
 // A kept pairing is "<code> <Mac's id>": a code has no space, a Mac's id ("svc:<Bonjour name>" or
 // "addr:<host:port>") may.
@@ -222,6 +239,22 @@ component Remote
   state touchMost = 0
   state holding = false
   state heldByPointer = false
+  // The window shown: the view's key, the ticket it opens, how it's going ("opening", "live",
+  // "ended") and why it ended, whether a stale session was asked again, and whether no view
+  // answered (a host without it).
+  state windowKey = ""
+  state windowOrigin = ""
+  state windowPathQuery = ""
+  state windowAuth = ""
+  state windowState = "opening"
+  state windowNote = ""
+  state windowTry = 0
+  state windowMissing = false
+  // The screen view's keyboard (shown or not) and its held ⌘, which the next key or letter takes.
+  state screenKeyboard = false
+  state screenCommand = false
+  // Whether the floating button's actions are open.
+  state screenTools = false
   resource network = localNetworkStatus() as shape LocalNetworkStatus else empty()
   // Finding Macs is the app's whole purpose, so it browses at launch.
   resource found = browseServices(type="_magnitor._tcp") as shape LocalServices else empty()
@@ -259,6 +292,14 @@ component Remote
   // Each app as "<stamp> <path>", so an updated app's icon is asked for again.
   derive iconKeys = controls.apps.map(a => `${a.stamp} ${a.app}`)
   resource icons = appIcons(macId, code, iconKeys) when nav.tab == "apps" and controls.ready as shape AppIcon[] else empty()
+  // The window's app: its route's segment (which may still be encoded), its bundle and its name.
+  // The Screen route asks for the whole desktop (app.ts's `DESKTOP`); its finger and keyboard
+  // input go to the Mac (app.ts's `screenInput`).
+  derive onScreen = here == "screen"
+  derive windowApp = here == "window" ? top(nav).params.app : onScreen ? ":desktop" : ""
+  derive windowPath = match first(controls.apps.filter(a => a.app == windowApp or encodeRouteSegment(a.app) == windowApp)) { case some(a) => a.app, case none => "" }
+  derive windowName = onScreen ? "Screen" : match first(controls.apps.filter(a => a.app == windowPath)) { case some(a) => a.name, case none => "Window" }
+  mutation ticketed as shape WindowTicket then afterTicket
   derive searching = query.trim() != ""
   derive byMemory = sort == "memory"
   derive detailShown = detail.status == "" and detail.name != ""
@@ -287,6 +328,9 @@ component Remote
   // Control's own request can fail while the reading gets through (a Mac still being found).
   task recoverControls when connected and controls.status == "offline"
     after(1, retryControls)
+  // The window view says its key as soon as it is made; a host without it never does.
+  task noWindowView when here == "window" and windowKey == ""
+    after(3000, markNoWindowView)
   // A moment to see "Connected" before the sheet goes.
   task closeWhenConnected when forced and connected and onSettings
     after(800, closeForced)
@@ -434,9 +478,102 @@ component Remote
     controlTitle = on ? "Couldn’t Mute" : "Couldn’t Unmute"
     haptic("selection")
     send controlled = control(macId, code, "mute", on ? "1" : "0")
-  action openApp(app: string, name: string)
-    controlTitle = `Couldn’t Open ${name}`
-    send controlled = control(macId, code, "open", app)
+  // The Mac's whole screen, to see and control from here.
+  action openScreen
+    windowKey = ""
+    windowOrigin = ""
+    windowPathQuery = ""
+    windowAuth = ""
+    windowState = "opening"
+    windowNote = ""
+    windowTry = 0
+    windowMissing = false
+    screenKeyboard = false
+    screenCommand = false
+    screenTools = false
+    haptic("selection")
+    nav = push(nav, path("screen"))
+  // A tap on an app: its window's screen, where the Mac opens it (or brings it to the front).
+  action openWindow(app: string)
+    windowKey = ""
+    windowOrigin = ""
+    windowPathQuery = ""
+    windowAuth = ""
+    windowState = "opening"
+    windowNote = ""
+    windowTry = 0
+    windowMissing = false
+    screenKeyboard = false
+    screenCommand = false
+    screenTools = false
+    haptic("selection")
+    nav = push(nav, path("window", encodeRouteSegment(app)))
+  // What the window view says (modules/apple/MacWindow.swift, modules/android/Modules.kt): its key,
+  // which a ticket is signed for (said again on Android when the view is bound again, and then
+  // already asked for); "live" at its first frame; "stale" when the Mac's session ended, asked again once; and
+  // why it ended ("error …", "end …") or that the connection dropped ("closed").
+  // A finger or a key on the picture ("input …") is sent on, with ⌘ if it is held, which a key or
+  // a letter then lets go; "keyboard off" says the view's keyboard went away.
+  action windowEvent(m: string)
+    if m.startsWith("input ")
+      send pointed = screenInput(macId, code, m.slice(6), screenCommand ? "c" : "")
+      if screenCommand and (m.startsWith("input text ") or m.startsWith("input key "))
+        screenCommand = false
+    else if m == "keyboard off"
+      screenKeyboard = false
+    else if m.startsWith("key ") and m.slice(4) == windowKey
+      windowNote = windowNote
+    else if m.startsWith("key ")
+      windowKey = m.slice(4)
+      windowState = "opening"
+      windowNote = ""
+      send ticketed = windowTicket(macId, code, windowApp, m.slice(4), windowTry)
+    else if m == "live"
+      windowState = "live"
+    else if m == "stale" and windowTry == 0
+      windowTry = 1
+      send ticketed = windowTicket(macId, code, windowApp, windowKey, 1)
+    else if m.startsWith("error ") or m.startsWith("end ")
+      windowState = "ended"
+      windowNote = m.slice(m.indexOf(" ") + 1)
+    else
+      windowState = "ended"
+      windowNote = `The connection to ${macTitle} closed.`
+  // A ticket for another view (one left before it came) is dropped.
+  action afterTicket
+    match ticketed
+      case some(t)
+        if t.key == windowKey and t.status == ""
+          windowOrigin = t.origin
+          windowPathQuery = t.path
+          windowAuth = t.auth
+        else if t.key == windowKey
+          windowState = "ended"
+          windowNote = t.message
+      case none
+        windowNote = windowNote
+  action retryWindow
+    windowState = "opening"
+    windowNote = ""
+    windowTry = 0
+    send ticketed = windowTicket(macId, code, windowApp, windowKey, 1)
+  // The keyboard takes the bottom of the screen, so the actions close for it.
+  action toggleScreenKeyboard
+    screenKeyboard = not screenKeyboard
+    screenTools = false
+  action toggleScreenTools
+    haptic("selection")
+    screenTools = not screenTools
+  action toggleScreenCommand
+    haptic("selection")
+    screenCommand = not screenCommand
+  // A key from the screen's bar: `k` is "<name> [mods]", as app.ts's `screenInput` reads it.
+  action screenKey(k: string)
+    haptic("selection")
+    send pointed = screenInput(macId, code, `key ${k}`, screenCommand ? "c" : "")
+    screenCommand = false
+  action markNoWindowView
+    windowMissing = windowKey == ""
   action displayOff
     controlTitle = "Couldn’t Turn the Display Off"
     send controlled = control(macId, code, "display-off", "")
@@ -575,12 +712,20 @@ component Remote
                       section
                         link href=path("trackpad") testId="open-trackpad"
                           row gap=14 align-items="center" flex=1 min-width=0 padding="4px 0"
-                            box width=44 height=44 border-radius=12 background-color="AccentColor" display="flex" align-items="center" justify-content="center" flex-shrink=0 aria-hidden=true
+                            box width="2.75rem" height="2.75rem" border-radius=12 background-color="AccentColor" display="flex" align-items="center" justify-content="center" flex-shrink=0 aria-hidden=true
                               image "symbol:icon.pointer" font="-exact-title3" color="AccentColorText"
                             column flex=1 min-width=0 gap=2
                               text "Trackpad" font="-exact-headline"
                               text "Move the pointer, click, scroll and drag" font="-exact-footnote" color="-exact-secondary-label"
                           image "symbol:forward-chevron"
+                        button appearance="none" press=openScreen aria-label="Screen" testId="open-screen" display="flex" width="100%" text-align="start"
+                          row gap=14 align-items="center" flex=1 min-width=0 padding="4px 0"
+                            box width="2.75rem" height="2.75rem" border-radius=12 background-color="AccentColor" display="flex" align-items="center" justify-content="center" flex-shrink=0 aria-hidden=true
+                              image "symbol:icon.display" font="-exact-title3" color="AccentColorText"
+                            column flex=1 min-width=0 gap=2
+                              text "Screen" font="-exact-headline" color="-exact-label"
+                              text "See your Mac’s screen and use it with a finger" font="-exact-footnote" color="-exact-secondary-label"
+                            image "symbol:forward-chevron" color="-exact-tertiary-label"
                       section
                         header
                           text "Quick Actions"
@@ -862,10 +1007,75 @@ component Remote
                           box display="grid" grid-template-columns="repeat(auto-fill, minmax(5.25rem, 1fr))" row-gap=18 column-gap=4 testId="apps-grid"
                             for a in appsShown key=a.app
                               // `appearance="none"`: a platform button would take the icon for its symbol.
-                              button appearance="none" press=openApp(a.app, a.name) aria-label=`Open ${a.name}` testId=`open-${slug(a.name)}` display="flex" flex-direction="column" align-items="center" gap=6 padding="6px 2px" border-radius=14
+                              button appearance="none" press=openWindow(a.app) aria-label=`Open ${a.name}` testId=`open-${slug(a.name)}` display="flex" flex-direction="column" align-items="center" gap=6 padding="6px 2px" border-radius=14
                                 AppIcon(name=a.name, icon=iconOf(icons, a.app), size=64)
                                 text a.name font="-exact-caption1" color="-exact-label" text-align="center" line-clamp=2 width="100%"
-                        text `${appsText(controls.apps.length)} on ${macTitle}. A tap opens one, or brings it to the front.` font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="apps-note"
+                        text `${appsText(controls.apps.length)} on ${macTitle}. A tap opens one and shows its window here.` font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="apps-note"
+              // An app's window on the Mac, live, with the phone held sideways and no tab bar; Back
+              // closes it, and the Mac stops sending. Until the first frame (or after the last) a
+              // card over it says what's happening.
+              // A window, or the Screen route's whole desktop: the picture fills the phone, held
+              // sideways with no bar of its own and the system's bars hidden. A finger on it clicks,
+              // drags and scrolls there (MacWindow.swift, Modules.kt read the gestures). One floating
+              // button on the right edge, over the picture's black margin, opens the rest: Close, the
+              // keyboard, ⌘, keys and shortcuts. Until the first frame (or after the last) a card
+              // over the picture says what's happening.
+              if e.name == "window" or e.name == "screen"
+                column navigationKey=`${e.id}` navigationBar="none" system-bars-hidden=true position="absolute" inset=0 display="flex" flex-direction="column" orientationlock="landscape"
+                  box flex=1 min-height=0 position="relative" testId="window-area"
+                    mac-window origin=windowOrigin path=windowPathQuery auth=windowAuth keyboard=(screenKeyboard ? "1" : "0") message=windowEvent role="application" aria-label=`${windowName} on ${macTitle}: tap to click, hold then drag, swipe to scroll, pinch to zoom` position="absolute" inset=0 testId="window-view"
+                    if pointerError != "" and windowState == "live"
+                      row position="absolute" left=12 right=88 bottom=12 gap=8 align-items="center" padding="10px 12px" border-radius=12 background-color="-exact-secondary-grouped-background" testId="screen-error"
+                        image "symbol:alert" color="-exact-system-orange" aria-hidden=true
+                        text pointerError font="-exact-footnote" flex=1 min-width=0
+                    if windowState != "live"
+                      column position="absolute" inset=0 align-items="center" justify-content="center" gap=12 padding=24 background-color="-exact-grouped-background" testId="window-status"
+                        AppIcon(name=windowName, icon=iconOf(icons, windowPath), size=64)
+                        if windowMissing
+                          text "Windows show in the Magnitor Remote app on a phone, an iPad or a Mac, not in a browser." font="-exact-subheadline" color="-exact-secondary-label" text-align="center" testId="window-unavailable"
+                        else if windowState == "ended"
+                          text windowNote font="-exact-subheadline" color="-exact-secondary-label" text-align="center" max-width="28rem" testId="window-note"
+                          row gap=10
+                            button press=back testId="window-close"
+                              text "Close"
+                            button press=retryWindow buttonStyle="bordered-prominent" testId="window-retry"
+                              text "Try Again"
+                        else
+                          progress aria-label="Opening"
+                          text `Opening ${windowName} on ${macTitle}…` font="-exact-subheadline" color="-exact-secondary-label" text-align="center" testId="window-opening"
+                          text "Tap to click · Two‑finger tap to right‑click · Hold, then drag · Swipe to scroll · Pinch to zoom, two fingers to pan · The button on the right has Close and the keys" font="-exact-footnote" color="-exact-tertiary-label" text-align="center" max-width="28rem" testId="screen-hint"
+                    // The actions, to the button's left, over the picture while open.
+                    if screenTools
+                      column position="absolute" right="calc(var(--exact-safe-area-inset-right) + 76px)" top="calc(50% - 3.25rem)" gap=8 padding=8 border-radius=18 background-color="-exact-secondary-grouped-background" opacity=0.96 testId="screen-keys"
+                        row gap=8
+                          button appearance="none" press=back aria-label="Close" testId="screen-close" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            image "symbol:close" color="-exact-label"
+                          button appearance="none" press=toggleScreenKeyboard aria-label="Keyboard" aria-pressed=screenKeyboard testId="screen-keyboard" width="2.75rem" height="2.75rem" border-radius=12 background-color=(screenKeyboard ? "AccentColor" : "-exact-tertiary-fill") display="flex" align-items="center" justify-content="center"
+                            text "⌨︎" font="-exact-title3" color=(screenKeyboard ? "AccentColorText" : "-exact-label")
+                          button appearance="none" press=toggleScreenCommand aria-label="Command" aria-pressed=screenCommand testId="screen-command" width="2.75rem" height="2.75rem" border-radius=12 background-color=(screenCommand ? "AccentColor" : "-exact-tertiary-fill") display="flex" align-items="center" justify-content="center"
+                            text "⌘" color=(screenCommand ? "AccentColorText" : "-exact-label")
+                          button appearance="none" press=screenKey("escape") aria-label="Escape" testId="screen-escape" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "esc" font="-exact-footnote" color="-exact-label"
+                          button appearance="none" press=screenKey("tab") aria-label="Tab" testId="screen-tab" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "tab" font="-exact-footnote" color="-exact-label"
+                          button appearance="none" press=screenKey("space c") aria-label="Spotlight" testId="screen-spotlight" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            image "symbol:search" color="-exact-label"
+                        row gap=8
+                          button appearance="none" press=screenKey("left") aria-label="Left Arrow" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "←" color="-exact-label"
+                          button appearance="none" press=screenKey("up") aria-label="Up Arrow" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "↑" color="-exact-label"
+                          button appearance="none" press=screenKey("down") aria-label="Down Arrow" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "↓" color="-exact-label"
+                          button appearance="none" press=screenKey("right") aria-label="Right Arrow" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "→" color="-exact-label"
+                          button appearance="none" press=screenKey("return") aria-label="Return" testId="screen-return" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            text "↩︎" color="-exact-label"
+                          button appearance="none" press=screenKey("up t") aria-label="Mission Control" testId="screen-mission" width="2.75rem" height="2.75rem" border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
+                            image "symbol:layers" color="-exact-label"
+                    // The floating button: dim while closed, so it stays out of the picture's way.
+                    button appearance="none" press=toggleScreenTools aria-label=(screenTools ? "Hide Actions" : "Actions") aria-expanded=screenTools testId="screen-tools" position="absolute" right="calc(var(--exact-safe-area-inset-right) + 12px)" top="calc(50% - 26px)" width=52 height=52 border-radius=26 background-color=(screenTools ? "AccentColor" : "-exact-secondary-grouped-background") opacity=(screenTools ? 1 : 0.72) display="flex" align-items="center" justify-content="center"
+                      image (screenTools ? "symbol:close" : "symbol:ellipsis") color=(screenTools ? "AccentColorText" : "-exact-label")
               // Settings: the Mac the tabs work on, its code, and the app's own choices. While no
               // Mac is ready it has no Done and won't swipe away.
               if isSettings(e.name)
@@ -1005,8 +1215,8 @@ component Remote
         text endError testId="end-error"
         button commandfor="end-failed" command="close" testId="end-ok"
           text "OK"
-      // The trackpad hides the tab bar, for room on the pad.
-      row role="tablist" display=(here == "trackpad" ? "none" : "flex") testId="tabs"
+      // The trackpad, a window and the screen hide the tab bar, for room.
+      row role="tablist" display=(here == "trackpad" or here == "window" or here == "screen" ? "none" : "flex") testId="tabs"
         button role="tab" aria-controls="panel-control" aria-selected=(nav.tab == "control") press=pick("control") testId="tab-control" flex=1
           image "symbol:icon.pointer"
           text "Control"

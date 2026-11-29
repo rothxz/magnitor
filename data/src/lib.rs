@@ -26,6 +26,7 @@ pub mod icons;
 pub mod pointer;
 pub mod ports;
 pub mod sample;
+pub mod screen;
 pub mod sensors;
 pub mod share;
 pub mod tasks;

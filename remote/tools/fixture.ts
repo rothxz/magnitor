@@ -13,11 +13,16 @@
 // but finds control off (403), as a Mac whose Settings don't allow it. Opening an app it doesn't
 // list fails, as the Mac refuses any other path. Its pointer starts at 500,400 on a 1000 × 800
 // screen; /v1/pointer answers with where it is and what it did ("at 520,410 · left 1 · right 0 ·
-// scrolled 0,0 · up"), which only the tests read, as the Mac answers "".
+// scrolled 0,0 · up"), which only the tests read, as the Mac answers "". The screen view's `a:`
+// puts it at that spot of the screen; a request that types (`k:`, `t:`) answers what it typed
+// instead ("typed escape c+c hi").
 // /v1/icons answers a tile in each app's colour (a 144-pixel PNG, as the Mac's are), except for
 // Legacy Tool, which has none, as an app whose icon couldn't be drawn.
 import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest();
 const fromB64url = (s: string) => new Uint8Array(Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64'));
@@ -129,18 +134,71 @@ function tile(rgb: number[], size = 144): Uint8Array {
 }
 const tiles = new Map(apps.filter((a) => a.name !== 'Legacy Tool').map((a) => [a.app, Buffer.from(tile(a.color)).toString('base64')]));
 const sound = { volume: 40, muted: false };
-const CONTROLS = ['/v1/controls', '/v1/volume', '/v1/mute', '/v1/open', '/v1/display-off', '/v1/lock', '/v1/pointer', '/v1/icons'];
-const mouse = { x: 500, y: 400, left: 0, right: 0, sx: 0, sy: 0, held: false };
+
+// A window, as share.rs streams one (Magnitor's data/src/screen.rs): the view's key and an
+// ephemeral one of the Mac's agree on an AES-256-GCM key by HKDF-SHA256, and the records follow the
+// head, each its length and then its kind and body sealed under its number. Notes has a window: its
+// INFO, one frame (Magnitor Remote's icon as a JPEG, by `sips`), then ALIVE every two seconds until
+// the phone leaves. The length is declared, so Bun sends the bytes as they are, never chunked.
+const WINDOW_JPEG = (() => {
+  const out = `${tmpdir()}/magnitor-fixture-window.jpg`;
+  Bun.spawnSync(['sips', '-s', 'format', 'jpeg', '-Z', '800', new URL('../assets/icon-1024.png', import.meta.url).pathname, '--out', out]);
+  return new Uint8Array(readFileSync(out));
+})();
+const utf8 = (t: string) => new TextEncoder().encode(t);
+const join = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
+  return out;
+};
+async function windowStream(name: string, phoneKey: Uint8Array): Promise<Response> {
+  const P256 = { name: 'ECDH', namedCurve: 'P-256' } as const;
+  const phone = await crypto.subtle.importKey('raw', phoneKey, P256, false, []);
+  const mine = (await crypto.subtle.generateKey(P256, true, ['deriveBits'])) as CryptoKeyPair;
+  const macKey = new Uint8Array(await crypto.subtle.exportKey('raw', mine.publicKey));
+  const secret = await crypto.subtle.deriveBits({ name: 'ECDH', public: phone }, mine.privateKey, 256);
+  const hkdf = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8('magnitor-window-v1'), info: join(phoneKey, macKey) }, hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  let next = 0n;
+  const seal = async (kind: number, body: Uint8Array) => {
+    const iv = new Uint8Array(12);
+    new DataView(iv.buffer).setBigUint64(4, next++);
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, join(new Uint8Array([kind]), body)));
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, sealed.length);
+    return join(length, sealed);
+  };
+  let alive: ReturnType<typeof setInterval> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    async start(c) {
+      c.enqueue(await seal(1, utf8(JSON.stringify({ name, width: 800, height: 800 }))));
+      c.enqueue(await seal(2, WINDOW_JPEG));
+      alive = setInterval(async () => {
+        try { c.enqueue(await seal(3, new Uint8Array())); } catch { clearInterval(alive); }
+      }, 2000);
+    },
+    cancel() { clearInterval(alive); },
+  });
+  return new Response(body, {
+    headers: { 'content-type': 'application/x-magnitor-window', 'x-magnitor-key': Buffer.from(macKey).toString('base64url'), 'content-length': String(1 << 30), 'cache-control': 'no-store' },
+  });
+}
+const CONTROLS = ['/v1/controls', '/v1/volume', '/v1/mute', '/v1/open', '/v1/display-off', '/v1/lock', '/v1/pointer', '/v1/icons', '/v1/screen'];
+const mouse = { x: 500, y: 400, left: 0, right: 0, sx: 0, sy: 0, held: false, keys: [] as string[] };
 const within = (v: number, max: number) => Math.min(max - 1, Math.max(0, v));
 /** share.rs's `/v1/pointer`: the ops in order, or false when one is malformed. */
 function point(ops: string): boolean {
   const steps = ops.split(';').filter(Boolean);
   if (steps.length === 0) return false;
+  mouse.keys = [];
   for (const op of steps) {
     const [k, v = ''] = op.split(':');
     const [a, b] = v.split(',').map(Number);
     if (k === 'm' && Number.isFinite(a) && Number.isFinite(b)) { mouse.x = within(mouse.x + a, 1000); mouse.y = within(mouse.y + b, 800); }
     else if (k === 's' && Number.isInteger(a) && Number.isInteger(b)) { mouse.sx += a; mouse.sy += b; }
+    else if (k === 'a' && a >= 0 && a <= 1 && b >= 0 && b <= 1) { mouse.x = within(a * 1000, 1000); mouse.y = within(b * 800, 800); }
+    else if (k === 'k' && /^[a-z0-9]+(,[csot]+)?$/.test(v)) { const [name, mods] = v.split(','); mouse.keys.push(mods ? `${mods}+${name}` : name); }
+    else if (k === 't' && v !== '') mouse.keys.push(Buffer.from(v, 'base64url').toString('utf8'));
     else if (op === 'c:l') mouse.left += 1;
     else if (op === 'c:r') mouse.right += 1;
     else if (op === 'd') { mouse.held = true; mouse.left += 1; }
@@ -155,16 +213,30 @@ const mb = (m: string) => parseFloat(m) * (m.endsWith('GB') ? 1000 : 1);
 const history = (from: number, step: number) => Array.from({ length: 12 }, (_, i) => Math.round((from + i * step) * 10) / 10);
 // The web host's page is another origin, so the fixture answers its preflight and allows it.
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization', 'access-control-allow-methods': 'GET, POST' };
-Bun.serve({
-  hostname: '127.0.0.1',
-  port: 47899,
-  async fetch(req) {
-    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-    const r = await answer(req);
-    for (const [k, v] of Object.entries(CORS)) r.headers.set(k, v);
-    return r;
-  },
-});
+// node:http rather than Bun.serve: Bun's server chunks a streamed body whatever length it declares,
+// and a window is read as share.rs sends it, raw after the head. Each answer is still a Response:
+// one that declares its length is streamed as it comes (a window), any other is sent whole.
+createServer(async (incoming, res) => {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(incoming.headers)) if (typeof v === 'string') headers.set(k, v);
+  const req = new Request(`http://127.0.0.1:47899${incoming.url}`, { method: incoming.method, headers });
+  const r = req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: CORS }) : await answer(req);
+  for (const [k, v] of Object.entries(CORS)) r.headers.set(k, v);
+  if (!r.body || !r.headers.has('content-length')) {
+    const body = Buffer.from(await r.arrayBuffer());
+    res.writeHead(r.status, { ...Object.fromEntries(r.headers), 'content-length': String(body.length) });
+    return res.end(body);
+  }
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  const reader = r.body.getReader();
+  res.on('close', () => reader.cancel().catch(() => {}));
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
+    if (done || res.destroyed) break;
+    res.write(value);
+  }
+  res.end();
+}).listen(47899, '127.0.0.1');
 async function answer(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const q = url.searchParams;
@@ -221,13 +293,25 @@ async function answer(req: Request): Promise<Response> {
         const a = apps.find((x) => x.app === q.get('app'));
         return a ? ended(true, `Opened ${a.name}.`) : ended(false, 'Only apps in the Applications folders open from your iPhone.');
       }
+      case 'GET /v1/screen': {
+        // As share.rs: an app and the view's 65-byte key, else a bad request. Notes has a window
+        // (`windowStream`); any other app is refused as one with none open.
+        // Or, `desktop=1` and no app, the whole screen.
+        const a = apps.find((x) => x.app === q.get('app'));
+        const k = Buffer.from(q.get('k') ?? '', 'base64url');
+        const desktop = q.get('desktop') === '1' && !q.has('app');
+        if (desktop && k.length === 65) return windowStream('Desktop', new Uint8Array(k));
+        if (!a || k.length !== 65) return Response.json({ error: 'Bad request.' }, { status: 400 });
+        if (a.name === 'Notes') return windowStream(a.name, new Uint8Array(k));
+        return ended(false, `${a.name} has no window open. Open one on your Mac, then try again.`);
+      }
       case 'POST /v1/display-off':
         return ended(true, 'The display is off.');
       case 'POST /v1/lock':
         return ended(true, 'Locked.');
       case 'POST /v1/pointer':
         if (!point(q.get('ops') ?? '')) return Response.json({ error: 'Bad request.' }, { status: 400 });
-        return ended(true, where());
+        return ended(true, mouse.keys.length > 0 ? `typed ${mouse.keys.join(' ')}` : where());
       case 'POST /v1/end-app': {
         const p = all.find((x) => x.app === q.get('app'));
         if (p) quitAt.set(p.pid, Date.now());

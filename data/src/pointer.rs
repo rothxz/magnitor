@@ -8,18 +8,100 @@
 //! for a drag). The pointer stays on a display: past every display's edge it stops at the
 //! edge of the one it was on.
 //!
+//! The screen view (screen.rs) adds what a finger on the Mac's picture does: `a:fx,fy` moves
+//! the pointer to that spot of what is shown, as fractions of its width and height (the desktop,
+//! or the app's window as it was when the view opened: `set_view`), dragging if the button is
+//! held; `k:name[,mods]` presses a key (`KEYS`, or a letter or digit, by a US layout) with
+//! modifiers `c` ⌘, `s` ⇧, `o` ⌥, `t` ⌃; and `t:<base64url>` types that UTF-8 text as it is,
+//! whatever the Mac's layout.
+//!
 //! Posting events needs Accessibility access (System Settings › Privacy & Security ›
 //! Accessibility): `allowed` says whether Magnitor has it, and `ask_access` asks once.
 
-/// One thing the phone's trackpad did.
-#[derive(Debug, PartialEq, Clone, Copy)]
+/// One thing the phone's trackpad, or a finger on the Mac's picture, did.
+#[derive(Debug, PartialEq, Clone)]
 pub enum Op {
     Move(f64, f64),
+    /// To a spot of what the screen view shows, as fractions of it.
+    At(f64, f64),
     Scroll(i32, i32),
     Click(Button),
     Down,
     Up,
+    Key(u16, Mods),
+    Text(String),
 }
+
+/// A key's modifiers.
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub struct Mods {
+    pub command: bool,
+    pub shift: bool,
+    pub option: bool,
+    pub control: bool,
+}
+
+impl Mods {
+    fn parse(text: &str) -> Option<Mods> {
+        let mut m = Mods::default();
+        for c in text.chars() {
+            match c {
+                'c' => m.command = true,
+                's' => m.shift = true,
+                'o' => m.option = true,
+                't' => m.control = true,
+                _ => return None,
+            }
+        }
+        Some(m)
+    }
+
+    /// As CGEventFlags.
+    pub fn flags(self) -> u64 {
+        (if self.shift { 0x2_0000 } else { 0 })
+            | (if self.control { 0x4_0000 } else { 0 })
+            | (if self.option { 0x8_0000 } else { 0 })
+            | (if self.command { 0x10_0000 } else { 0 })
+    }
+}
+
+/// Keys by name, as macOS numbers them (<HIToolbox/Events.h>).
+pub const KEYS: &[(&str, u16)] = &[
+    ("return", 36),
+    ("tab", 48),
+    ("space", 49),
+    ("delete", 51),
+    ("escape", 53),
+    ("forwarddelete", 117),
+    ("home", 115),
+    ("end", 119),
+    ("pageup", 116),
+    ("pagedown", 121),
+    ("left", 123),
+    ("right", 124),
+    ("down", 125),
+    ("up", 126),
+];
+
+/// A key `k:` names: one of `KEYS`, or a letter or digit.
+pub fn key_code(name: &str) -> Option<u16> {
+    if let Some((_, code)) = KEYS.iter().find(|(n, _)| *n == name) {
+        return Some(*code);
+    }
+    let mut chars = name.chars();
+    let c = chars.next()?.to_ascii_lowercase();
+    if chars.next().is_some() || !c.is_ascii_alphanumeric() {
+        return None;
+    }
+    US.iter().position(|k| *k == c as u8).map(|i| i as u16)
+}
+
+/// Key codes 0 to 47 on a US layout (`_` for none here), for shortcuts (⌘C), which name a key,
+/// not a character.
+const US: &[u8; 48] = b"asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;_,/nm.";
+
+/// The most text one `t:` op types.
+pub const MAX_TEXT: usize = 512;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Button {
@@ -44,6 +126,15 @@ pub fn parse_ops(text: &str) -> Option<Vec<Op>> {
         .filter(|s| !s.is_empty())
         .map(|op| match op.split_once(':') {
             Some(("m", v)) => pair(v).map(|(x, y)| Op::Move(x, y)),
+            Some(("a", v)) => pair(v).map(|(x, y)| Op::At(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))),
+            Some(("k", v)) => {
+                let (name, mods) = v.split_once(',').unwrap_or((v, ""));
+                Some(Op::Key(key_code(name)?, Mods::parse(mods)?))
+            }
+            Some(("t", v)) => {
+                let text = String::from_utf8(crate::guard::unbase64url(v)?).ok()?;
+                (!text.is_empty() && text.chars().count() <= MAX_TEXT).then_some(Op::Text(text))
+            }
             Some(("s", v)) => pair(v).map(|(x, y)| Op::Scroll(x.round() as i32, y.round() as i32)),
             Some(("c", "l")) => Some(Op::Click(Button::Left)),
             Some(("c", "r")) => Some(Op::Click(Button::Right)),
@@ -63,6 +154,36 @@ pub fn click_count(last: Option<(std::time::Instant, Button, i64)>, button: Butt
         Some((at, b, n)) if b == button && now.duration_since(at) <= DOUBLE => (n % 3) + 1,
         _ => 1,
     }
+}
+
+/// What the screen view shows, in the Mac's global points (x, y, width, height), and which view
+/// set it: `a:` ops land in it. None while nothing is shown (the main display then).
+static VIEW: std::sync::Mutex<Option<(u64, [f64; 4])>> = std::sync::Mutex::new(None);
+static VIEWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A view now shows `rect`: its number, for `clear_view`.
+pub fn set_view(rect: [f64; 4]) -> u64 {
+    let n = VIEWS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some((n, rect));
+    n
+}
+
+/// View `n` closed; a newer one's rect stays.
+pub fn clear_view(n: u64) {
+    let mut v = VIEW.lock().unwrap_or_else(|e| e.into_inner());
+    if v.is_some_and(|(m, _)| m == n) {
+        *v = None;
+    }
+}
+
+fn view() -> Option<[f64; 4]> {
+    VIEW.lock().unwrap_or_else(|e| e.into_inner()).map(|(_, r)| r)
+}
+
+/// The spot `fx`, `fy` (fractions) of `rect`, kept a point inside it.
+pub fn spot(rect: [f64; 4], fx: f64, fy: f64) -> (f64, f64) {
+    let [x, y, w, h] = rect;
+    ((x + fx * w).clamp(x, x + (w - 1.0).max(0.0)), (y + fy * h).clamp(y, y + (h - 1.0).max(0.0)))
 }
 
 pub const NO_ACCESS: &str = "Magnitor needs Accessibility access on your Mac to move the pointer: allow it in System Settings › Privacy & Security › Accessibility, then try again.";
@@ -117,6 +238,9 @@ mod mac {
         fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: CGPoint, button: u32) -> CGEventRef;
         fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, count: u32, wheel1: i32, wheel2: i32, wheel3: i32) -> CGEventRef;
         fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
+        fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> CGEventRef;
+        fn CGEventSetFlags(event: CGEventRef, flags: u64);
+        fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: usize, text: *const u16);
         fn CGEventPost(tap: u32, event: CGEventRef);
         fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut u32, count: *mut u32) -> i32;
         fn CGMainDisplayID() -> u32;
@@ -208,6 +332,70 @@ mod mac {
         mouse(kind, to, BUTTON_LEFT, &[(FIELD_DELTA_X, (to.x - from.x).round() as i64), (FIELD_DELTA_Y, (to.y - from.y).round() as i64)])
     }
 
+    fn move_to(fx: f64, fy: f64) -> bool {
+        // SAFETY: no arguments.
+        let rect = view().unwrap_or_else(|| {
+            let b = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+            [b.origin.x, b.origin.y, b.size.width, b.size.height]
+        });
+        let (x, y) = spot(rect, fx, fy);
+        let from = location();
+        let to = CGPoint { x, y };
+        let kind = if HELD.load(Ordering::SeqCst) { LEFT_DRAGGED } else { MOUSE_MOVED };
+        mouse(kind, to, BUTTON_LEFT, &[(FIELD_DELTA_X, (to.x - from.x).round() as i64), (FIELD_DELTA_Y, (to.y - from.y).round() as i64)])
+    }
+
+    /// One keyboard event, `down` or up, with `flags`, and `text` for what it types if any.
+    fn key_event(code: u16, down: bool, flags: u64, text: Option<&[u16]>) -> bool {
+        // SAFETY: a null source; the event is posted and released by `post`, and `text` outlives
+        // the call that copies it.
+        unsafe {
+            let e = CGEventCreateKeyboardEvent(std::ptr::null(), code, down);
+            if e.is_null() {
+                return false;
+            }
+            CGEventSetFlags(e, flags);
+            if let Some(t) = text {
+                CGEventKeyboardSetUnicodeString(e, t.len(), t.as_ptr());
+            }
+            post(e, &[])
+        }
+    }
+
+    fn key(code: u16, mods: Mods) -> bool {
+        key_event(code, true, mods.flags(), None) && key_event(code, false, mods.flags(), None)
+    }
+
+    /// `text` typed as it is: a line break as Return, a tab as Tab, the rest a few characters
+    /// an event (macOS reads up to 20 UTF-16 units of one).
+    fn type_text(text: &str) -> bool {
+        let mut run: Vec<u16> = Vec::new();
+        let flush = |run: &mut Vec<u16>| {
+            let ok = run.chunks(16).all(|c| key_event(0, true, 0, Some(c)) && key_event(0, false, 0, Some(c)));
+            run.clear();
+            ok
+        };
+        for c in text.chars() {
+            let named = match c {
+                '\n' | '\r' => Some(36),
+                '\t' => Some(48),
+                _ => None,
+            };
+            match named {
+                Some(code) => {
+                    if !flush(&mut run) || !key(code, Mods::default()) {
+                        return false;
+                    }
+                }
+                None => {
+                    let mut units = [0u16; 2];
+                    run.extend_from_slice(c.encode_utf16(&mut units));
+                }
+            }
+        }
+        flush(&mut run)
+    }
+
     fn count_click(button: Button) -> i64 {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -239,6 +427,9 @@ mod mac {
         for op in ops {
             let ok = match *op {
                 Op::Move(dx, dy) => move_by(dx, dy),
+                Op::At(fx, fy) => move_to(fx, fy),
+                Op::Key(code, mods) => key(code, mods),
+                Op::Text(ref text) => type_text(text),
                 Op::Scroll(dx, dy) => scroll(dx, dy),
                 Op::Click(b) => click(b),
                 Op::Down => {
@@ -268,6 +459,12 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{allowed, ask_access, release, run};
+
+#[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
+fn _unused() -> Option<[f64; 4]> {
+    view()
+}
 
 #[cfg(not(target_os = "macos"))]
 mod other {
@@ -300,8 +497,54 @@ mod tests {
         assert_eq!(parse_ops("m:1"), None);
         assert_eq!(parse_ops("m:NaN,1"), None);
         assert_eq!(parse_ops("c:x"), None);
-        assert_eq!(parse_ops("k:a"), None);
+        assert_eq!(parse_ops("x:a"), None);
         assert_eq!(parse_ops(&"c:l;".repeat(MAX_OPS + 1)), None);
+    }
+
+    #[test]
+    fn reads_spots_keys_and_text() {
+        let cmd = Mods { command: true, ..Mods::default() };
+        assert_eq!(
+            parse_ops("a:0.25,1.5;d;a:0.5,0.5;u;k:return;k:c,c;k:Z,cs;t:aMOpIQ"),
+            Some(vec![
+                Op::At(0.25, 1.0),
+                Op::Down,
+                Op::At(0.5, 0.5),
+                Op::Up,
+                Op::Key(36, Mods::default()),
+                Op::Key(8, cmd),
+                Op::Key(6, Mods { shift: true, ..cmd }),
+                Op::Text("hé!".into()),
+            ])
+        );
+        assert_eq!(parse_ops("k:nope"), None);
+        assert_eq!(parse_ops("k:;"), None);
+        assert_eq!(parse_ops("k:a,x"), None);
+        assert_eq!(parse_ops("t:"), None);
+        assert_eq!(parse_ops("t:@@"), None);
+        assert_eq!(cmd.flags(), 0x10_0000);
+    }
+
+    #[test]
+    fn letters_and_digits_are_on_a_us_layout() {
+        let codes: Vec<_> = "asqz019m".chars().map(|c| key_code(&c.to_string())).collect();
+        assert_eq!(codes, [Some(0), Some(1), Some(12), Some(6), Some(29), Some(18), Some(25), Some(46)]);
+        assert_eq!(key_code("_"), None);
+        assert_eq!(key_code("."), None);
+    }
+
+    #[test]
+    fn a_spot_stays_inside_the_view() {
+        let r = [100.0, 50.0, 800.0, 600.0];
+        assert_eq!(spot(r, 0.5, 0.5), (500.0, 350.0));
+        assert_eq!(spot(r, 1.0, 1.0), (899.0, 649.0));
+        assert_eq!(spot(r, 0.0, 0.0), (100.0, 50.0));
+        let n = set_view(r);
+        assert_eq!(view(), Some(r));
+        clear_view(n + 1);
+        assert_eq!(view(), Some(r));
+        clear_view(n);
+        assert_eq!(view(), None);
     }
 
     #[test]

@@ -28,7 +28,11 @@
 //!   `POST /v1/lock`, each answered as an end is (`{ ok, message }`); and
 //!   `POST /v1/pointer?ops=…`, the trackpad's moves, clicks and scrolls (`pointer`); and
 //!   `GET /v1/icons?apps=<bundle paths, one a line>`, those apps' icons as base64 PNGs, for the
-//!   phone's Apps grid (only apps `/v1/controls` lists; at most `ICONS_MAX` a request).
+//!   phone's Apps grid (only apps `/v1/controls` lists; at most `ICONS_MAX` a request); and
+//!   `GET /v1/screen?app=<bundle path>&k=<the phone's key for it>`, that app's window as a stream
+//!   of frames sealed for the phone (`screen`), or `?desktop=1&k=…`, the whole main display, until
+//!   the phone leaves, the window closes, control is turned off, or the phone opens another
+//!   (`VIEWS`). While one is shown, `/v1/pointer`'s `a:` ops click on it, and `k:` and `t:` type.
 //! - Anything else: 404, or 405 for the wrong method. A request not signed by an allowed phone:
 //!   401 with `reason` `"unpaired"` (a phone the Mac doesn't know, or an old Remote's code),
 //!   `"stale"` (a session the server no longer has, or a sequence number already used: say hello
@@ -43,18 +47,18 @@
 //! read by anyone on the same network, but no secret crosses it, and a request can be neither
 //! made nor replayed without an allowed phone's key. An allowed phone can quit this user's apps
 //! (never Magnitor, nor the system's first processes, as Activity Monitor's Quit refuses them)
-//! and, with control allowed, move the pointer, open apps, change the volume and lock the
-//! screen. Settings shows which phone acted last (`Sharing::controller`) and how long control
+//! and, with control allowed, move the pointer, open apps, change the volume, lock the screen and
+//! see an app's window, which alone is sealed (`screen`): it is the one secret that crosses. Settings shows which phone acted last (`Sharing::controller`) and how long control
 //! has gone unused (`Sharing::control_idle`), which app.contract turns off after a while.
 use crate::guard::{self, Device, Lockout, Session};
-use crate::{control, pointer};
+use crate::{control, pointer, screen};
 use crate::shapes::{AppInfo, Ended, Proc, ProcInfo, ShareCode, Sharing, Tasks};
 use crate::tasks::{Load, TaskManager};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -68,6 +72,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_MAX: usize = 8 * 1024;
 /// Connections read at once; more are closed unanswered.
 const CONNECTIONS: usize = 16;
+/// How long a window's frame may take to leave before the phone is taken to have gone.
+const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 /// A phone that acted this recently is named in Settings as the one controlling the Mac.
 const ACTING: Duration = Duration::from_secs(15);
 /// Requests closer together than this share one reading: a search as it is typed, or a
@@ -279,6 +285,7 @@ pub enum Ask {
     Lock,
     Pointer { ops: Vec<pointer::Op> },
     Icons { apps: Vec<String> },
+    Screen { app: String, key: Vec<u8> },
 }
 
 /// The most icons one `/v1/icons` request asks for: drawing them holds up the phone's other
@@ -286,10 +293,10 @@ pub enum Ask {
 pub const ICONS_MAX: usize = 12;
 
 /// The paths that act on the Mac beyond Activity Monitor: refused unless control is allowed.
-const CONTROLS: &[&str] = &["/v1/controls", "/v1/volume", "/v1/mute", "/v1/open", "/v1/display-off", "/v1/lock", "/v1/pointer", "/v1/icons"];
+const CONTROLS: &[&str] = &["/v1/controls", "/v1/volume", "/v1/mute", "/v1/open", "/v1/display-off", "/v1/lock", "/v1/pointer", "/v1/icons", "/v1/screen"];
 
 /// The controls that act on the Mac, as opposed to reading it: their use keeps control on.
-const ACTS: &[&str] = &["/v1/volume", "/v1/mute", "/v1/open", "/v1/display-off", "/v1/lock", "/v1/pointer"];
+const ACTS: &[&str] = &["/v1/volume", "/v1/mute", "/v1/open", "/v1/display-off", "/v1/lock", "/v1/pointer", "/v1/screen"];
 
 /// A phone that proved the code, waiting for the person to allow it.
 #[derive(Debug)]
@@ -380,6 +387,18 @@ impl Gate {
         self.acted.as_ref().filter(|(at, _)| now.duration_since(*at) < ACTING).map(|(_, n)| n.clone()).unwrap_or_default()
     }
 
+    /// Whether control is allowed: a window shown stops once it isn't.
+    pub fn control_on(&self) -> bool {
+        self.control
+    }
+
+    /// A window's frame sent: watching keeps control on, as acting does.
+    pub fn viewed(&mut self, now: Instant) {
+        if self.control {
+            self.control_used = Some(now);
+        }
+    }
+
     /// Seconds since control was allowed or last used; 0 while it's off.
     pub fn control_idle(&self, now: Instant) -> f64 {
         self.control_used.map_or(0.0, |t| now.duration_since(t).as_secs_f64().floor())
@@ -468,7 +487,7 @@ impl Gate {
 /// allowed phone.
 pub fn authorize(request: &Request, gate: &mut Gate, peer: IpAddr, now: Instant) -> Verdict {
     let method = match request.path.as_str() {
-        "/v1/activity" | "/v1/process" | "/v1/app" | "/v1/controls" | "/v1/icons" | "/v1/hello" => "GET",
+        "/v1/activity" | "/v1/process" | "/v1/app" | "/v1/controls" | "/v1/icons" | "/v1/screen" | "/v1/hello" => "GET",
         "/v1/end" | "/v1/end-app" | "/v1/volume" | "/v1/mute" | "/v1/open" | "/v1/display-off" | "/v1/lock" | "/v1/pointer" | "/v1/pair" => "POST",
         _ => return Verdict::Answer(404, json!({ "error": "Not found." })),
     };
@@ -527,6 +546,10 @@ fn ask(request: &Request) -> Option<Ask> {
         ("/v1/display-off", _) => Ask::DisplayOff,
         ("/v1/lock", _) => Ask::Lock,
         ("/v1/pointer", _) => Ask::Pointer { ops: pointer::parse_ops(&decode(param(q, "ops").unwrap_or("")))? },
+        // An app's window, or (`desktop=1`, `app` then "") the whole display.
+        ("/v1/screen", _) if !app.is_empty() != (param(q, "desktop") == Some("1")) => {
+            Ask::Screen { app, key: guard::unbase64url(&decode(param(q, "k").unwrap_or(""))).filter(|k| k.len() == 65)? }
+        }
         _ => return None,
     };
     Some(ask)
@@ -607,6 +630,8 @@ impl Reader {
             Ask::Lock => return done(control::lock()),
             Ask::Pointer { ops } => return done(pointer::run(&ops)),
             Ask::Icons { apps } => return self.icons(&apps),
+            // A window is streamed by `serve_window`, never answered here.
+            Ask::Screen { .. } => return json!({ "ok": false, "message": "Bad request." }),
             ask => ask,
         };
         let new = self.refresh();
@@ -655,6 +680,10 @@ fn serve(mut stream: TcpStream, peer: IpAddr, gate: &Mutex<Gate>, reader: &Mutex
                 let verdict = authorize(&request, &mut lock(gate), peer, Instant::now());
                 match verdict {
                     Verdict::Answer(status, body) => (status, body),
+                    Verdict::Ask(Ask::Screen { app, key }, name) => {
+                        lock(gate).record(&request.path, &request.method, &name, Instant::now());
+                        return serve_window(stream, &app, &key, gate);
+                    }
                     Verdict::Ask(ask, name) => {
                         let body = lock(reader).answer(ask);
                         lock(gate).record(&request.path, &request.method, &name, Instant::now());
@@ -665,9 +694,70 @@ fn serve(mut stream: TcpStream, peer: IpAddr, gate: &Mutex<Gate>, reader: &Mutex
             None => (400, json!({ "error": "Bad request." })),
         }
     };
+    respond(&mut stream, status, &body);
+}
+
+fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
     let body = body.to_string();
     let head = format!("HTTP/1.1 {status} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", status_text(status), body.len());
     let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(body.as_bytes()));
+}
+
+/// The newest window view's number: an older one ends when another starts, so a phone that
+/// reconnects, or opens another app, never holds two captures.
+static VIEWS: AtomicU64 = AtomicU64::new(0);
+
+/// An app's window, streamed sealed to the phone whose key is `key` (`screen`): its frames as the
+/// window changes, until the phone goes, the window closes, control is turned off (sharing off
+/// turns it off too), or a newer view starts. The gate is held only to look and to note use.
+fn serve_window(mut stream: TcpStream, app: &str, key: &[u8], gate: &Mutex<Gate>) {
+    let me = VIEWS.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = stream.set_write_timeout(Some(FRAME_TIMEOUT));
+    let Some((mac_key, mut sealer)) = screen::handshake(key) else {
+        return respond(&mut stream, 400, &json!({ "error": "Bad request." }));
+    };
+    let opened = if app.is_empty() { screen::Window::desktop() } else { screen::Window::open(app, &control::apps()) };
+    let window = match opened {
+        Ok(w) => w,
+        Err(message) => return respond(&mut stream, 200, &json!({ "ok": false, "message": message })),
+    };
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nX-Magnitor-Key: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        screen::CONTENT_TYPE,
+        guard::base64url(&mac_key)
+    );
+    let info = sealer.seal(screen::INFO, screen::info_json(&window.name, window.width, window.height).as_bytes());
+    if stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&info)).is_err() {
+        return;
+    }
+    loop {
+        let stop = if VIEWS.load(Ordering::SeqCst) != me {
+            Some("Another window opened on this iPhone.")
+        } else if !lock(gate).control_on() {
+            Some("Control from iPhone was turned off on your Mac.")
+        } else {
+            None
+        };
+        if let Some(why) = stop {
+            let _ = stream.write_all(&sealer.seal(screen::END, why.as_bytes()));
+            return;
+        }
+        let record = match window.next(screen::ALIVE_EVERY) {
+            screen::Next::Frame(jpeg) => {
+                lock(gate).viewed(Instant::now());
+                sealer.seal(screen::FRAME, &jpeg)
+            }
+            screen::Next::Quiet => sealer.seal(screen::ALIVE, &[]),
+            screen::Next::Stopped => {
+                let why = if app.is_empty() { "Your Mac stopped sharing its screen.".to_string() } else { format!("{}’s window closed.", window.name) };
+                let _ = stream.write_all(&sealer.seal(screen::END, why.as_bytes()));
+                return;
+            }
+        };
+        if stream.write_all(&record).is_err() {
+            return;
+        }
+    }
 }
 
 /// A connection being read, counted until its thread ends however it ends.
@@ -1032,6 +1122,17 @@ mod tests {
         assert_eq!(ask("GET", "/v1/icons", ""), (400, None));
         assert_eq!(ask("GET", "/v1/icons", &format!("apps={}", vec!["%2FA.app"; ICONS_MAX + 1].join("%0A"))), (400, None));
         assert_eq!(ask("POST", "/v1/icons", "apps=%2FA.app"), (405, None));
+        // A window: an app and the phone's 65-byte key for it, nothing else.
+        let key = guard::base64url(&[4; 65]);
+        assert_eq!(ask("GET", "/v1/screen", &format!("app=%2FA.app&k={key}")), (200, Some(Ask::Screen { app: "/A.app".into(), key: vec![4; 65] })));
+        assert_eq!(ask("GET", "/v1/screen", &format!("k={key}")), (400, None));
+        // Or the whole display, never both.
+        assert_eq!(ask("GET", "/v1/screen", &format!("desktop=1&k={key}")), (200, Some(Ask::Screen { app: "".into(), key: vec![4; 65] })));
+        assert_eq!(ask("GET", "/v1/screen", &format!("desktop=1&app=%2FA.app&k={key}")), (400, None));
+        assert_eq!(ask("GET", "/v1/screen", "desktop=1"), (400, None));
+        assert_eq!(ask("GET", "/v1/screen", "app=%2FA.app"), (400, None));
+        assert_eq!(ask("GET", "/v1/screen", &format!("app=%2FA.app&k={}", guard::base64url(&[4; 33]))), (400, None));
+        assert_eq!(ask("POST", "/v1/screen", &format!("app=%2FA.app&k={key}")), (405, None));
     }
 
     #[test]
@@ -1045,6 +1146,7 @@ mod tests {
             assert_eq!(status(&authorize(&r, &mut gate, peer(), Instant::now())), 401);
         }
         assert_eq!(status(&c.ask(&mut gate, "GET", "/v1/icons", "apps=%2FA.app")), 403);
+        assert_eq!(status(&c.ask(&mut gate, "GET", "/v1/screen", &format!("app=%2FA.app&k={}", guard::base64url(&[4; 65])))), 403);
         // Activity Monitor's reading is served either way.
         assert_eq!(status(&c.ask(&mut gate, "GET", "/v1/activity", "")), 200);
     }

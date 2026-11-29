@@ -5,6 +5,7 @@
   "id": "com.magnitor.remote",
   "start_url": "/",
   "display": "standalone",
+  "modules": ["mac-window"],
   "app": {
     "id": "com.magnitor.remote",
     "name": "Magnitor Remote"
@@ -30,9 +31,18 @@
   "deploy": {
     "store": {
       "web": "0",
-      "ios": "0",
-      "android": "0",
+      "ios": "A",
+      "android": "A",
       "macos": "0"
+    },
+    "channels": {
+      "prod": "appdrop"
+    },
+    "signing": {
+      "key": "magnitor-remote",
+      "keys": {
+        "magnitor-remote": "29D2MqsTaPD7IXlO63HWpSYZ+XLn/4RVtRvyUVooMq8="
+      }
     }
   },
   "icons": [

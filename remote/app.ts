@@ -6,6 +6,11 @@
 // A refused code and an unreachable Mac are answers the screen shows, not failures, as is control
 // the Mac hasn't allowed ("off").
 //
+// An app's window, or the whole desktop (`DESKTOP`), is streamed by the `mac-window` view itself
+// (modules/apple/MacWindow.swift), which holds the connection and its key; this module only signs
+// its request (`windowTicket`). A finger on the picture comes back as the view's words
+// (`screenInput`), sent to the Mac as the trackpad's ops are, in the same queue.
+//
 // The Mac sends its last 40 readings of CPU and memory as percentages; the graphs' paths are drawn
 // here, in a 100 × 40 box the view stretches to its width (`GRAPH_W`, `GRAPH_H`).
 //
@@ -40,6 +45,7 @@ type Ended = Result<'endProcess'>;
 type Controls = Result<'controls'>;
 type AppIcon = Result<'appIcons'>[number];
 type Pairing = Result<'pairMac'>;
+type Ticket = Result<'windowTicket'>;
 const TYPE = '_magnitor._tcp';
 /** The port Magnitor tries first (share.rs's `PORT`). */
 const PORT = 47820;
@@ -421,6 +427,43 @@ async function appIcons(id: string, store: Store, apps: string[], storage: Stora
   return wanted.map((w) => ({ app: w.app, icon: kept.has(iconFile(w.app, w.stamp)) ? iconFile(w.app, w.stamp) : '' }));
 }
 
+/** `windowTicket`'s app for the Mac's whole main display rather than one app's window: an app's
+ * path always starts with "/". */
+const DESKTOP = ':desktop';
+
+const blankTicket = (key: string, status: string, message: string): Ticket => ({ origin: '', path: '', auth: '', key, status, message });
+
+/** A signed request for `app`'s window, for the `mac-window` view to send (Magnitor's
+ * `GET /v1/screen`): where the Mac is, the path and query exactly as signed, and the header. `key`
+ * is the view's own key for it (base64url SEC1), so the frames are sealed for it alone. A ticket
+ * is used once; one asked again (`attempt` > 0, after the Mac said the session was stale) says
+ * hello first, so the session is opened again. */
+async function windowTicket(id: string, store: Store, segment: string, key: string, attempt: number): Promise<Ticket> {
+  let app = segment;
+  try { if (app.includes('%')) app = decodeURIComponent(app); } catch { /* a path with a literal % */ }
+  if (app === '' || key === '') return blankTicket(key, '', '');
+  let d: Device;
+  try { d = await myDevice(store); } catch { return blankTicket(key, 'offline', 'This iPhone couldn’t make its key. Restart Magnitor Remote and try again.'); }
+  if (attempt > 0 || !sessions.has(id)) {
+    const h = await hello(id, d);
+    if (h.status === 'offline') return blankTicket(key, 'offline', 'message' in h ? h.message : away(nameOf(id)));
+    if (h.status !== 'paired') return blankTicket(key, 'code', 'This iPhone is no longer paired with the Mac. Pair it again in Settings.');
+  }
+  const s = sessions.get(id)!;
+  const origin = await where(id);
+  const url = new URL(app === DESKTOP ? `${origin}/v1/screen?desktop=1&k=${enc(key)}` : `${origin}/v1/screen?app=${enc(app)}&k=${enc(key)}`);
+  const seq = (s.seq += 1);
+  const sig = await sign(d.pair.privateKey, signedText(s.challenge, seq, 'GET', url));
+  return {
+    origin,
+    path: `${url.pathname}${url.search}`,
+    auth: `Magnitor id=${d.id},ch=${s.challenge},seq=${seq},sig=${sig}`,
+    key,
+    status: '',
+    message: '',
+  };
+}
+
 /** One control: "volume" (`value` 0–100), "mute" ("1" or "0"), "open" (an app's bundle path),
  * "display-off" or "lock". */
 async function control(id: string, store: Store, what: string, value: string): Promise<Ended> {
@@ -435,7 +478,7 @@ async function control(id: string, store: Store, what: string, value: string): P
 
 /** The trackpad's ops not yet sent to each Mac, the request carrying the last ones, scroll's
  * fractions of a pixel, and when a request last failed. */
-type Op = { k: 'm' | 's'; x: number; y: number } | { k: 'c:l' | 'c:r' | 'd' | 'u' };
+type Op = { k: 'm' | 's' | 'a'; x: number; y: number } | { k: 'c:l' | 'c:r' | 'd' | 'u' } | { k: 'raw'; text: string };
 const pads = new Map<string, { ops: Op[]; flight: Promise<Ended> | null; carry: [number, number]; failed: { skip: number; result: Ended } | null }>();
 /** After a refusal, this many moves (about a second of a moving finger) are dropped before the
  * Mac is asked again, so one without access isn't asked sixty times a second. */
@@ -453,6 +496,8 @@ const gain = (dx: number, dy: number, speed: number) => speed * (1 + Math.min(Ma
 function opsText(ops: Op[], carry: [number, number]): string {
   return ops.map((o) => {
     if (o.k === 'm') return `m:${fixed(o.x)},${fixed(o.y)}`;
+    if (o.k === 'a') return `a:${o.x.toFixed(4)},${o.y.toFixed(4)}`;
+    if (o.k === 'raw') return o.text;
     if (o.k === 's') {
       const x = o.x + carry[0], y = o.y + carry[1];
       const rx = Math.trunc(x), ry = Math.trunc(y);
@@ -466,7 +511,7 @@ function opsText(ops: Op[], carry: [number, number]): string {
 /** Sends what gathered while the last request was out, until nothing is left: a quick finger's
  * moves go together, one request a round trip. The flag drops in the same turn the last check
  * finds nothing, so an op pushed after it starts a request of its own. */
-async function pump(id: string, store: Store, pad: NonNullable<ReturnType<typeof pads.get>>): Promise<Ended> {
+async function pump(id: string, store: Store, pad: Pad): Promise<Ended> {
   let result: Ended = { ok: true, message: '' };
   try {
     while (pad.ops.length > 0) {
@@ -494,8 +539,7 @@ async function pump(id: string, store: Store, pad: NonNullable<ReturnType<typeof
 /** One thing the trackpad did: "move" or "scroll" by the finger's points, "left" or "right" (a
  * click), "down" or "up" (the left button held, for a drag). */
 function pointer(id: string, store: Store, what: string, dx: number, dy: number, speed: number): Promise<Ended> {
-  let pad = pads.get(id);
-  if (!pad) pads.set(id, (pad = { ops: [], flight: null, carry: [0, 0], failed: null }));
+  const pad = padOf(id);
   // While the Mac refuses, moves are dropped; a press asks again at once.
   if (pad.failed && pad.failed.skip > 0 && (what === 'move' || what === 'scroll')) {
     pad.failed.skip -= 1;
@@ -512,9 +556,81 @@ function pointer(id: string, store: Store, what: string, dx: number, dy: number,
     if (!k) return Promise.resolve({ ok: false, message: `Unknown pointer action “${what}”.` });
     pad.ops.push({ k });
   }
-  // Started a turn later, so the flag is set before the pump can drop it.
-  const p = pad;
-  return p.flight ?? (p.flight = Promise.resolve().then(() => pump(id, store, p)));
+  return kick(id, store, pad);
+}
+
+type Pad = NonNullable<ReturnType<typeof pads.get>>;
+
+function padOf(id: string): Pad {
+  let pad = pads.get(id);
+  if (!pad) pads.set(id, (pad = { ops: [], flight: null, carry: [0, 0], failed: null }));
+  return pad;
+}
+
+/** Sends `pad`'s ops unless a request already carries them. Started a turn later, so the flag is
+ * set before the pump can drop it. */
+function kick(id: string, store: Store, pad: Pad): Promise<Ended> {
+  return pad.flight ?? (pad.flight = Promise.resolve().then(() => pump(id, store, pad)));
+}
+
+/** UTF-8 `text` as base64url, as the Mac reads a `t:` op. */
+function base64url(text: string): string {
+  let bin = '';
+  for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** The most characters one `t:` op carries (pointer.rs's `MAX_TEXT`). */
+const TEXT_MAX = 400;
+
+/** What a finger or the keyboard did on the screen view, in the view's words (MacWindow.swift):
+ * `tap fx fy` (a click there), `right fx fy`, `down fx fy`, `drag fx fy` and `up fx fy` (a drag),
+ * each a spot as fractions of the picture; `scroll dx dy` (the finger's points); `text <what was
+ * typed>`; and `key <name> [mods]` (pointer.rs's `KEYS` or a letter, mods of `csot`). `mods` are
+ * the screen's held modifiers, added to a key's, and make a typed letter a shortcut (⌘C). */
+function screenInput(id: string, store: Store, input: string, mods: string): Promise<Ended> {
+  const pad = padOf(id);
+  const sp = input.indexOf(' ');
+  const verb = sp < 0 ? input : input.slice(0, sp);
+  const rest = sp < 0 ? '' : input.slice(sp + 1);
+  const bad = (): Promise<Ended> => Promise.resolve({ ok: false, message: `Unknown screen input “${verb}”.` });
+  const both = (extra: string) => [...new Set((mods + extra).replace(/[^csot]/g, ''))].join('');
+  if (verb === 'tap' || verb === 'right' || verb === 'down' || verb === 'drag' || verb === 'up' || verb === 'scroll') {
+    const [x, y] = rest.split(' ').map(Number);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return bad();
+    if (verb === 'scroll' || verb === 'drag') {
+      // While the Mac refuses, a moving finger's ops are dropped, as the trackpad's are.
+      if (pad.failed && pad.failed.skip > 0) {
+        pad.failed.skip -= 1;
+        return Promise.resolve(pad.failed.result);
+      }
+    }
+    const last = pad.ops.at(-1);
+    if (verb === 'scroll') {
+      if (last && last.k === 's') { last.x += x * SCROLL; last.y += y * SCROLL; }
+      else pad.ops.push({ k: 's', x: x * SCROLL, y: y * SCROLL });
+    } else {
+      const fx = Math.min(1, Math.max(0, x)), fy = Math.min(1, Math.max(0, y));
+      // Only a drag's newest spot matters.
+      if (last && last.k === 'a' && verb === 'drag') { last.x = fx; last.y = fy; }
+      else pad.ops.push({ k: 'a', x: fx, y: fy });
+      const then = ({ tap: 'c:l', right: 'c:r', down: 'd', up: 'u' } as const)[verb as 'tap'];
+      if (then) pad.ops.push({ k: then });
+    }
+  } else if (verb === 'text') {
+    if (rest === '') return Promise.resolve({ ok: true, message: '' });
+    const m = both('');
+    if (m !== '' && /^[a-z0-9]$/i.test(rest)) pad.ops.push({ k: 'raw', text: `k:${rest.toLowerCase()},${m}` });
+    else for (let i = 0; i < rest.length; i += TEXT_MAX) pad.ops.push({ k: 'raw', text: `t:${base64url(rest.slice(i, i + TEXT_MAX))}` });
+  } else if (verb === 'key') {
+    const [name, extra] = rest.split(' ');
+    if (!name || !/^[a-z0-9]+$/i.test(name)) return bad();
+    const m = both(extra ?? '');
+    pad.ops.push({ k: 'raw', text: m === '' ? `k:${name}` : `k:${name},${m}` });
+  } else {
+    return bad();
+  }
+  return kick(id, store, pad);
 }
 
 // `code` marks a Mac as paired here (the view's `pairings`); requests are signed with this
@@ -527,6 +643,8 @@ const sources: Sources = {
   appIcons: ([id, _code, apps], store, storage) => appIcons(id, store, apps, storage),
   control: ([id, _code, what, value], store) => control(id, store, what, value),
   pointer: ([id, _code, what, dx, dy, speed], store) => pointer(id, store, what, dx, dy, speed),
+  windowTicket: ([id, _code, app, key, attempt], store) => windowTicket(id, store, app, key, attempt),
+  screenInput: ([id, _code, input, mods], store) => screenInput(id, store, input, mods),
   pairMac: ([id, code], store) => pairMac(id, code, store),
   pairState: ([id], store) => pairState(id, store),
 };

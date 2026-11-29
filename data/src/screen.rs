@@ -211,9 +211,22 @@ mod mac {
         fn CGRequestScreenCaptureAccess() -> bool;
         fn CGMainDisplayID() -> u32;
     }
-    #[link(name = "VideoToolbox", kind = "framework")]
-    extern "C" {
-        fn VTCreateCGImageFromCVPixelBuffer(pixel_buffer: *const c_void, options: *const c_void, image: *mut *const c_void) -> i32;
+    /// VideoToolbox's `VTCreateCGImageFromCVPixelBuffer`, opened like ScreenCaptureKit (`kit`).
+    /// A `#[link]` here doesn't reach the app's final link (this crate ends up in a static library,
+    /// and the host's Package.swift names only the frameworks it uses), so a Mac SDK that doesn't
+    /// pull VideoToolbox in on its own (Xcode 26's) failed the link. `None` if it can't be found.
+    type CreateImage = unsafe extern "C" fn(pixel_buffer: *const c_void, options: *const c_void, image: *mut *const c_void) -> i32;
+    fn create_image() -> Option<CreateImage> {
+        static FUNCTION: OnceLock<usize> = OnceLock::new();
+        let function = *FUNCTION.get_or_init(|| {
+            // SAFETY: NUL-terminated strings; the framework stays loaded (never `dlclose`d).
+            unsafe {
+                let handle = dlopen(c"/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox".as_ptr(), RTLD_LAZY);
+                if handle.is_null() { 0 } else { dlsym(handle, c"VTCreateCGImageFromCVPixelBuffer".as_ptr()) as usize }
+            }
+        });
+        // SAFETY: a non-null address dlsym gave for that function, whose C signature `CreateImage` is.
+        (function != 0).then(|| unsafe { std::mem::transmute::<usize, CreateImage>(function) })
     }
     #[link(name = "ImageIO", kind = "framework")]
     extern "C" {
@@ -331,10 +344,11 @@ mod mac {
 
     /// A frame as a JPEG at `QUALITY`, by ImageIO.
     fn jpeg(buffer: &CVImageBuffer) -> Option<Vec<u8>> {
+        let create_image = create_image()?;
         // SAFETY: each object made here is released once, below; `buffer` is alive throughout.
         unsafe {
             let mut image: *const c_void = null();
-            if VTCreateCGImageFromCVPixelBuffer(buffer as *const CVImageBuffer as *const c_void, null(), &mut image) != 0 || image.is_null() {
+            if create_image(buffer as *const CVImageBuffer as *const c_void, null(), &mut image) != 0 || image.is_null() {
                 return None;
             }
             let data = CFDataCreateMutable(null(), 0);

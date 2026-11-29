@@ -14,9 +14,9 @@
 // commands and Magnitor Remote's), on the right a pill runs the highlighted row's primary
 // command (Return) and opens its Actions (⌘K). Settings (⌘,) is the Mac's Settings window: a
 // keyboard shortcut that opens the popover from any app, what the menu bar item shows, the
-// desktop widget (app.json's `widgets`, drawn by `VitalsWidget` from the reading `saveWidget`
-// keeps) and alerts, a notification when the CPU, memory or free disk space crosses a limit, or
-// one process stays busy or its memory keeps growing (`unusual`, the Rust crate's), and sharing
+// desktop widget (app.json's `widgets`, drawn by `BoardWidget`: the blocks the person chose,
+// from the reading `saveWidget` keeps and GitHub's and JSON addresses' answers) and alerts, a
+// notification when the CPU, memory or free disk space crosses a limit, or one process stays busy or its memory keeps growing (`unusual`, the Rust crate's), and sharing
 // Activity Monitor with Magnitor Remote on an iPhone on the same network (`share`, the Rust
 // crate's, behind a pairing code).
 // Settings are `persist` states, which the two windows share; the main window alone watches
@@ -318,10 +318,10 @@ shape Host
 shape Saved
   ok: bool
 
-// One entry of the widget's timeline, as its refresh (app.ts's `widgetVitals`) answers it.
+// One entry of the widget's timeline, as its refresh (app.ts's `widgetBoard`) answers it.
 shape WidgetEntry
   date: number
-  props: VitalsWidgetProps
+  props: BoardWidgetProps
 
 shape Clock
   epochAtZero: number
@@ -341,19 +341,64 @@ shape UpdateInstall
   ok: bool
   message: string
 
-// The desktop widget's reading (app.json's `widgets`).
-shape VitalsWidgetProps
-  // "all", "system" (CPU and memory) or "disk".
-  shows: string
-  cpu: number
-  memory: number
-  pressure: string
-  free: string
-  freeShare: number
+// A block of the desktop widget, as Settings keeps it (app.ts's widget-blocks.json), in order:
+// "cpu", "memory", "disk", "github" (a workflow's latest run: `repo` as owner/name, `workflow`
+// its file, `branch`) or "json" (the value at `path` in what `url` answers, with `suffix`, and a
+// bar out of `max` when it is more than 0). A field its kind doesn't use is "" or 0; a `label`
+// of "" is the kind's own.
+shape WidgetBlock
+  id: number
+  kind: string
+  label: string
+  repo: string
+  workflow: string
+  branch: string
+  url: string
+  path: string
+  suffix: string
+  max: number
+
+// One row of the widget: a bar when `share` is 0 to 1, else a status dot in `tint` ("" for none).
+shape WidgetItem
+  id: string
+  label: string
+  value: string
+  detail: string
+  share: number
+  tint: string
+
+// The desktop widget (app.json's `widgets`): a row a block; when not `ready`, `updated` says why.
+shape BoardWidgetProps
+  items: WidgetItem[]
   updated: string
   ready: bool
 
+// The widget's content size, in points, for its family (small, medium or large).
+shape WidgetViewport
+  width: number
+  height: number
+
+shape GithubToken
+  set: bool
+
+// Open at Login (modules/apple/LoginItem.swift): whether this host has it, whether it is on,
+// whether macOS waits for the person's OK in System Settings, and why a change failed.
+shape LoginItem
+  available: bool
+  enabled: bool
+  approval: bool
+  error: string
+
 fn sliceColor(id: string): string = id == "caches" ? "-exact-system-orange" : id == "derived" ? "-exact-system-red" : id == "documents" ? "-exact-system-blue" : id == "downloads" ? "-exact-system-teal" : id == "desktop" ? "-exact-system-indigo" : id == "pictures" ? "-exact-system-green" : id == "movies" ? "-exact-system-purple" : "-exact-system-yellow"
+
+// The widget's blocks in Settings: a repository as owner/name (or its github.com address), each
+// block's title (its label, else its kind's), and what it reads.
+fn repoName(r: string): string = r.trim().replaceAll("https://github.com/", "")
+fn githubRepo(r: string): bool = repoName(r).split("/").length == 2 and repoName(r).split("/").filter(p => p != "").length == 2 and not repoName(r).includes(" ")
+fn urlHost(u: string): string = u.replaceAll("https://", "").indexOf("/") == -1 ? u.replaceAll("https://", "") : u.replaceAll("https://", "").slice(0, u.replaceAll("https://", "").indexOf("/"))
+fn blockKindName(k: string): string = k == "cpu" ? "CPU" : k == "memory" ? "Memory" : k == "disk" ? "Disk" : k == "github" ? "GitHub Workflow" : k == "json" ? "JSON Value" : k
+fn blockTitle(b: WidgetBlock): string = b.label != "" ? b.label : b.kind == "github" ? (b.workflow != "" ? b.workflow : b.repo) : b.kind == "json" ? urlHost(b.url) : blockKindName(b.kind)
+fn blockDetail(b: WidgetBlock): string = b.kind == "github" ? `GitHub · ${b.repo}${b.workflow != "" ? ` · ${b.workflow}` : ""}${b.branch != "" ? ` · ${b.branch}` : ""}` : b.kind == "json" ? `JSON · ${b.url}${b.path != "" ? ` › ${b.path}` : ""}` : b.kind == "disk" ? "Free space on this Mac" : `${blockKindName(b.kind)} use on this Mac`
 
 // A share as Finder words it: 9.3%, <0.1%.
 // A paired phone as `shareDevices` keeps it: "<id> <x> <y> <name>" (data/src/guard.rs's `Device::line`).
@@ -754,19 +799,22 @@ style PaneTile
   height = 22
   border-radius = 6
 
+// A card of rows, as Raycast's: a soft fill and no edge, its rows 12 points in from it, so the
+// hairlines between them stop short of its sides.
 style SettingsCard
   display = "flex"
   flex-direction = "column"
-  padding-left = 14
-  padding-right = 14
-  border-radius = 12
-  background-color = "light-dark(rgba(0,0,0,0.035), rgba(255,255,255,0.05))"
-  border = "1px solid light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.06))"
+  padding-left = 12
+  padding-right = 12
+  border-radius = 10
+  background-color = "light-dark(rgba(0,0,0,0.04), rgba(255,255,255,0.05))"
 
+// A group's title, as Raycast's: the rows' size and weight, lined up with their labels.
 style SettingsHeading
-  font = "-exact-headline"
-  font-weight = 600
-  padding-left = 2
+  font = "-exact-body"
+  font-weight = 500
+  padding-left = 12
+  padding-top = 8
 
 style SettingRowBox
   display = "flex"
@@ -774,9 +822,9 @@ style SettingRowBox
   align-items = "center"
   box-sizing = "border-box"
   gap = 12
-  min-height = 48
-  padding-top = 10
-  padding-bottom = 10
+  min-height = 46
+  padding-top = 8
+  padding-bottom = 8
 
 // The shortcut recorder: a field like Raycast's hotkey, ringed in the accent while it listens.
 style HotkeyField
@@ -785,12 +833,12 @@ style HotkeyField
   align-items = "center"
   justify-content = "center"
   box-sizing = "border-box"
-  min-height = 28
-  padding-left = 12
-  padding-right = 12
-  border-radius = 8
-  background-color = "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.08))"
-  border = "1px solid light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.12))"
+  min-height = 26
+  padding-left = 10
+  padding-right = 10
+  border-radius = 6
+  background-color = "light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.1))"
+  border = "1px solid transparent"
 
 style HotkeyFieldOn
   display = "flex"
@@ -798,10 +846,10 @@ style HotkeyFieldOn
   align-items = "center"
   justify-content = "center"
   box-sizing = "border-box"
-  min-height = 28
-  padding-left = 12
-  padding-right = 12
-  border-radius = 8
+  min-height = 26
+  padding-left = 10
+  padding-right = 10
+  border-radius = 6
   background-color = "light-dark(rgba(0,122,255,0.08), rgba(10,132,255,0.16))"
   border = "1px solid -exact-system-blue"
 
@@ -1027,8 +1075,6 @@ component Magnitor
   state trayShow = "icon" persist
   state trayIcon = "waveform" persist
   state widgetOn = true persist
-  // What the widget shows: "all", "system" (CPU and memory) or "disk".
-  state widgetShows = "all" persist
   state alertsOn = false persist
   // The limits, 0 for never: CPU and memory in percent, free disk space in GB.
   state cpuLimit = 90 persist
@@ -1043,6 +1089,9 @@ component Magnitor
   state procGrowLimit = 1 persist
   // Whether the main window checks GitHub for a new version, at launch and every six hours.
   state autoUpdate = true persist
+  // Whether Open at Login has been turned on once, as it is by default; after that it is the
+  // person's, kept by macOS.
+  state loginDefaulted = false persist
   // How often, in seconds, Activity Monitor reads the machine while it is open: 1, 2, 3 or 5,
   // Activity Monitor's own choices and Magnitor's three. Each reading costs a little CPU, so a
   // longer one spends less. Not longer than five: `tasks.rs` takes a reading over ten seconds
@@ -1125,7 +1174,6 @@ component Magnitor
   state memoryAlerted = false
   state diskAlerted = false
   state widgetAt = 0
-  state widgetShown = ""
   // The process alerts' reading, every ten seconds while they are on: it reads each of this
   // user's processes, more than `vitals` does, so it runs no oftener. The ids already posted,
   // the newest last.
@@ -1174,10 +1222,36 @@ component Magnitor
   derive quick = trayShow != "icon"
   resource vitals = vitals(pulse) when watching as shape Vitals else empty()
   mutation widgetSaved as shape Saved refreshes widgetNow
-  // What the widget shows now, previewed in Settings: its own refresh, which reads the last
-  // reading the main window wrote.
-  resource widgetNow = widgetVitals(0) when top(nav).name == "settings" as shape WidgetEntry[] else empty()
-  derive widgetPreview = match widgetNow.at(0) { case some(w) => w.props, case none => VitalsWidgetProps(shows="all", cpu=0, memory=0, pressure="", free="", freeShare=0, updated="", ready=false) }
+  // What the widget shows now, previewed in Settings as its refresh would show it: the main
+  // window's last reading and answers (a new block's asked at once).
+  resource widgetNow = widgetBoard(0) when top(nav).name == "settings" as shape WidgetEntry[] else empty()
+  derive widgetPreview = match widgetNow.at(0) { case some(w) => w.props, case none => BoardWidgetProps(items=[], updated="", ready=false) }
+  // The widget's blocks, edited in Settings: each edit writes them and the widget reloads.
+  resource widgetBlockList = widgetBlocks(0) when top(nav).name == "settings" as shape WidgetBlock[] else empty()
+  mutation blocksSaved as shape Saved queue refreshes widgetBlockList, widgetNow then afterBlocks
+  // The block being edited: its id, -1 for a new one of `blockKind`, -2 for none; and its fields.
+  state blockEditing = -2
+  state blockKind = ""
+  state blockLabel = ""
+  state blockRepo = ""
+  state blockWorkflow = ""
+  state blockBranch = ""
+  state blockUrl = ""
+  state blockPath = ""
+  state blockSuffix = ""
+  state blockMax = ""
+  state blockNote = ""
+  derive blockValid = blockKind == "github" ? githubRepo(blockRepo) : blockKind == "json" ? blockUrl.trim().startsWith("https://") and number(blockMax == "" ? "0" : blockMax) >= 0 : true
+  // A GitHub token, kept in the Keychain: Settings shows only whether there is one.
+  resource tokenState = githubToken(0) when top(nav).name == "settings" as shape GithubToken else empty(set=false)
+  mutation tokenSaved as shape Saved refreshes tokenState, widgetNow then afterToken
+  state tokenDraft = ""
+  // Open at Login: macOS keeps it (SMAppService), so Settings asks each time it opens.
+  resource loginState = loginItem(0) when top(nav).name == "settings" as shape LoginItem else empty(available=false, enabled=false, approval=false, error="")
+  mutation loginSaved as shape LoginItem refreshes loginState
+  task loginDefault when not loginDefaulted
+    after(1, defaultLogin)
+  derive loginNote = not loginState.available ? "The Mac app can open when you log in." : loginState.error != "" ? loginState.error : loginState.approval ? "Allow Magnitor in System Settings › General › Login Items." : ""
   task watcher when watching and quick
     every(2000, watch)
   task idleWatcher when watching and not quick
@@ -1187,7 +1261,7 @@ component Magnitor
   derive trayLabel = trayShow == "icon" ? "Magnitor" : trayTitle(trayShow, vitals)
   derive alertsNote = not alertsOn ? "Magnitor checks your Mac every few seconds while it runs, and tells you when it crosses a limit." : notifying.state == "denied" ? "Notifications for Magnitor are off. Turn them on in System Settings › Notifications › Magnitor." : `Magnitor tells you when CPU or memory stays over its limit for ${sustainText(sustain)}, or when free disk space drops below its limit.${procWatch ? " It also tells you when one of your apps or processes stays busy, or its memory keeps growing for ten minutes." : ""}${cleanRemind > 0 ? ` Once a month, it reminds you when developer files you can clean up pass ${cleanRemind} GB.` : ""}`
   derive shareNote = not shareOn ? "Magnitor Remote on your iPhone shows this Mac’s Activity Monitor while both are on the same Wi‑Fi, and can quit your apps there." : shareError != "" ? shareError : `${shareCode != "" and shareCodeValid ? "In Magnitor Remote, choose this Mac and enter the code. It works once, for ten minutes; then allow the iPhone here." : "Pair an iPhone to make a code for it."}${shareControl ? " With control allowed, a paired iPhone can also move the pointer, change the volume, open apps, turn the display off and lock the screen." : ""} Each iPhone signs its requests with a key of its own, and only devices on your local network are answered. What Activity Monitor shows isn’t encrypted on the way: use it on a network you trust.`
-  derive hotkeyFooter = hotkeyNote != "" ? hotkeyNote : recording ? "Press the keys together. Escape cancels." : hotkeyProblem != "" ? hotkeyProblem : hotkey == "" ? "Choose keys that open Magnitor from any app." : `Press ${chordText(hotkey, tray)} in any app to open Magnitor.`
+  derive hotkeyFooter = hotkeyNote != "" ? hotkeyNote : recording ? "Press the keys together. Escape cancels." : hotkeyProblem != "" ? hotkeyProblem : ""
   derive groups = ["cache", "device"].filter(g => usage.slices.filter(s => s.group == g).length > 0)
   derive measuring = not current(usage)
   derive openedName = usage.slices.filter(s => s.id == opened).map(s => s.name).join("")
@@ -1471,8 +1545,82 @@ component Magnitor
     trayIcon = icon
   action setWidgetOn(on: bool)
     widgetOn = on
-  action setWidgetShows(v: string)
-    widgetShows = v
+  // The widget's blocks: CPU, Memory and Disk go on at once; GitHub and JSON open their fields.
+  action addBlock(kind: string)
+    blockNote = ""
+    if kind == "github" or kind == "json"
+      blockEditing = -1
+      blockKind = kind
+      blockLabel = ""
+      blockRepo = ""
+      blockWorkflow = ""
+      blockBranch = ""
+      blockUrl = ""
+      blockPath = ""
+      blockSuffix = ""
+      blockMax = ""
+    else
+      send blocksSaved = addWidgetBlock(kind, "", "", "", "", "", "", "", 0)
+  action editBlock(b: WidgetBlock)
+    blockNote = ""
+    blockEditing = b.id
+    blockKind = b.kind
+    blockLabel = b.label
+    blockRepo = b.repo
+    blockWorkflow = b.workflow
+    blockBranch = b.branch
+    blockUrl = b.url
+    blockPath = b.path
+    blockSuffix = b.suffix
+    blockMax = b.max > 0 ? `${b.max}` : ""
+  action setBlockField(field: string, v: string)
+    if field == "label"
+      blockLabel = v
+    else if field == "repo"
+      blockRepo = v
+    else if field == "workflow"
+      blockWorkflow = v
+    else if field == "branch"
+      blockBranch = v
+    else if field == "url"
+      blockUrl = v
+    else if field == "path"
+      blockPath = v
+    else if field == "suffix"
+      blockSuffix = v
+    else if field == "max"
+      blockMax = v
+  action saveBlock
+    if blockValid
+      let max = blockMax.trim() == "" ? 0 : number(blockMax.trim())
+      if blockEditing == -1
+        send blocksSaved = addWidgetBlock(blockKind, blockLabel, repoName(blockRepo), blockWorkflow, blockBranch, blockUrl, blockPath, blockSuffix, max)
+      else
+        send blocksSaved = updateWidgetBlock(blockEditing, blockLabel, repoName(blockRepo), blockWorkflow, blockBranch, blockUrl, blockPath, blockSuffix, max)
+      blockEditing = -2
+  action cancelBlock
+    blockEditing = -2
+  action moveBlock(id: number, step: number)
+    send blocksSaved = moveWidgetBlock(id, step)
+  action removeBlock(id: number)
+    if blockEditing == id
+      blockEditing = -2
+    send blocksSaved = removeWidgetBlock(id)
+  action afterBlocks
+    match blocksSaved
+      case some(r)
+        blockNote = r.ok ? "" : "Magnitor couldn’t save that block."
+      case none
+        blockNote = ""
+  action setTokenDraft(v: string)
+    tokenDraft = v
+  action saveToken
+    if tokenDraft.trim() != ""
+      send tokenSaved = setGithubToken(tokenDraft.trim())
+  action clearToken
+    send tokenSaved = setGithubToken("")
+  action afterToken
+    tokenDraft = ""
   action setShareOn(on: bool)
     shareOn = on
     if on and shareDevices.length == 0
@@ -1546,6 +1694,11 @@ component Magnitor
     refresh = number(v)
   action setAutoUpdate(on: bool)
     autoUpdate = on
+  action setOpenAtLogin(on: bool)
+    send loginSaved = setLoginItem(on)
+  action defaultLogin
+    loginDefaulted = true
+    send loginSaved = setLoginItem(true)
   action recheckUpdate
     updatePulse = updatePulse + 1
     updateNote = ""
@@ -1652,10 +1805,9 @@ component Magnitor
       if shareControl and shareControlOff > 0 and sharing.controlIdle >= shareControlOff * 60
         shareControl = false
         showNotification(title="Control from iPhone is off", body=`No one used it for ${minutesText(shareControlOff)}. Turn it on again in Magnitor’s Settings.`, tag="control-off")
-    if widgetOn and vitals.pressure != "" and (widgetAt == 0 or now - widgetAt >= 60000 or widgetShown != widgetShows)
-      send widgetSaved = saveWidget(widgetShows, round(vitals.cpu), round(vitals.memory), vitals.pressure, disk.free, disk.size > 0 ? disk.freeBytes / disk.size : 0, clock.epochAtZero + now)
+    if widgetOn and vitals.pressure != "" and (widgetAt == 0 or now - widgetAt >= 60000)
+      send widgetSaved = saveWidget(round(vitals.cpu), round(vitals.memory), vitals.pressure, disk.free, disk.size > 0 ? disk.freeBytes / disk.size : 0, clock.epochAtZero + now)
       widgetAt = now
-      widgetShown = widgetShows
   action pick(t: string)
     tab = t
     storageSeen = storageSeen or t == "storage"
@@ -2819,19 +2971,22 @@ component Magnitor
                         image paneIcon(p) font="-exact-caption2" color="white"
                       text paneTitle(p) font="-exact-footnote" font-weight=500 white-space="nowrap"
               scroll id="settings-form" flex=1 min-height=0
-                column gap=22 padding-left=(settingsWide ? 24 : 16) padding-right=(settingsWide ? 24 : 16) padding-top=4 padding-bottom=24 max-width="45rem"
+                column gap=16 padding-left=(settingsWide ? 24 : 16) padding-right=(settingsWide ? 24 : 16) padding-top=4 padding-bottom=24 max-width="45rem"
                   if settingsPane == "general"
-                    // The welcome card, as Raycast's: the app, and what it does.
-                    row class=SettingsCard flex-direction="row" gap=14 align-items="center" padding-top=12 padding-bottom=12 testId="settings-hero"
-                      column class=PaneTile width=52 height=52 border-radius=12 background-color="-exact-system-blue" aria-hidden=true
+                    // The welcome card, as Raycast's "Get Started": a wide thumbnail, the app and what
+                    // it does, and About.
+                    row class=SettingsCard flex-direction="row" gap=12 align-items="center" padding-top=8 padding-bottom=8 padding-left=8 testId="settings-hero"
+                      column class=PaneTile width=88 height=50 border-radius=8 background-color="-exact-system-blue" aria-hidden=true
                         image trayIconSymbol(trayIcon) font="-exact-title2" color="white"
                       column flex=1 min-width=0 gap=2
-                        text "Magnitor" font="-exact-headline" font-weight=600
-                        text "Activity, storage and ports for your Mac, from the menu bar." class=SettingDetail
+                        text "Magnitor" font="-exact-body" font-weight=500
+                        text "Activity, storage and ports for your Mac, from the menu bar." font="-exact-body" color="-exact-secondary-label"
                       button press=showPane("about") buttonStyle="bordered" testId="settings-hero-about"
                         text "About"
                     SettingsGroup(title="")
-                      SettingRow(label="Magnitor Hotkey", detail=hotkeyFooter, noteId="hotkey-note", first=true)
+                      SettingRow(label="Open at Login", detail=loginNote, noteId="login-note", first=true)
+                        input type="checkbox" switch checked=(loginState.enabled or loginState.approval) change=setOpenAtLogin disabled=(not loginState.available) aria-label="Open at Login" testId="login-on"
+                      SettingRow(label="Magnitor Hotkey", detail=hotkeyFooter, noteId="hotkey-note", first=false)
                         // The recorder, as Raycast's: a field that takes the focus on the click itself,
                         // as a macOS shortcut recorder (a custom view) does, so the keys typed next are
                         // its own. A native button never takes a click's focus on the Mac, and then the
@@ -2907,18 +3062,65 @@ component Magnitor
                     row class=SettingsCard flex-direction="row" gap=16 align-items="center" flex-wrap="wrap" padding-top=14 padding-bottom=14
                       column flex="1 1 200px" min-width=0 gap=4
                         text "Desktop Widget" font="-exact-headline" font-weight=600
-                        text "To add the widget, Control-click the desktop, choose Edit Widgets, then find Magnitor. Magnitor updates it each minute while it runs." class=SettingDetail testId="widget-note"
+                        text "To add the widget, Control-click the desktop, choose Edit Widgets, then find Magnitor. Each block below is one of its rows. Magnitor updates your Mac’s load each minute while it runs; GitHub and JSON rows update even when it’s closed." class=SettingDetail testId="widget-note"
                       column flex-shrink=0 padding=18 border-radius=14 background-color="light-dark(rgba(10,132,255,0.16), rgba(10,132,255,0.22))" align-items="center" justify-content="center"
                         column width=158 height=158 padding=14 border-radius=22 background-color="-exact-secondary-background" box-shadow="0 6px 18px rgba(0,0,0,0.25)" aria-label="Widget preview" testId="widget-preview"
-                          VitalsWidget(shows=widgetPreview.shows, cpu=widgetPreview.cpu, memory=widgetPreview.memory, pressure=widgetPreview.pressure, free=widgetPreview.free, freeShare=widgetPreview.freeShare, updated=widgetPreview.updated, ready=widgetPreview.ready)
+                          BoardWidget(items=widgetPreview.items, updated=widgetPreview.updated, ready=widgetPreview.ready, rows=3, columns=1)
                     SettingsGroup(title="")
                       SettingRow(label="Keep Widget Up to Date", detail="", noteId="", first=true)
                         input type="checkbox" switch checked=widgetOn change=setWidgetOn aria-label="Keep Widget Up to Date" testId="widget-on"
-                      SettingRow(label="Shows", detail="", noteId="", first=false)
-                        select value=widgetShows change=setWidgetShows disabled=(not widgetOn) aria-label="Widget shows" testId="widget-shows"
-                          option "CPU, Memory and Disk" value="all"
-                          option "CPU and Memory" value="system"
-                          option "Disk Space" value="disk"
+                    SettingsGroup(title="Blocks")
+                      for b, i in widgetBlockList key=b.id
+                        SettingRow(label=blockTitle(b), detail=blockDetail(b), noteId=`block-detail-${b.id}`, first=(i == 0))
+                          if b.kind == "github" or b.kind == "json"
+                            button press=editBlock(b) aria-label=`Edit ${blockTitle(b)}` testId=`block-edit-${b.id}`
+                              image "symbol:pencil"
+                          button press=moveBlock(b.id, -1) disabled=(i == 0) aria-label=`Move ${blockTitle(b)} up` testId=`block-up-${b.id}`
+                            image "symbol:sf/chevron.up"
+                          button press=moveBlock(b.id, 1) disabled=(i == widgetBlockList.length - 1) aria-label=`Move ${blockTitle(b)} down` testId=`block-down-${b.id}`
+                            image "symbol:sf/chevron.down"
+                          button press=removeBlock(b.id) destructive=true aria-label=`Remove ${blockTitle(b)}` testId=`block-remove-${b.id}`
+                            image "symbol:minus-circle"
+                      SettingRow(label="Add Block", detail=(blockNote != "" ? blockNote : widgetBlockList.length >= 8 ? "The widget holds up to eight blocks." : "A small widget shows the first three, a medium one six, a large one eight."), noteId="block-note", first=(widgetBlockList.length == 0))
+                        button popovertarget="block-menu" disabled=(widgetBlockList.length >= 8) buttonStyle="bordered" testId="block-add"
+                          text "Add…"
+                        column id="block-menu" popover="auto" role="menu" aria-label="Add Block"
+                          for k in ["cpu", "memory", "disk", "github", "json"] key=k
+                            button press=addBlock(k) popovertarget="block-menu" popovertargetaction="hide" testId=`block-add-${k}`
+                              text blockKindName(k)
+                    if blockEditing != -2
+                      SettingsGroup(title=`${blockEditing == -1 ? "New" : "Edit"} ${blockKindName(blockKind)}`)
+                        SettingRow(label="Label", detail="", noteId="", first=true)
+                          input value=blockLabel input=setBlockField("label") placeholder=(blockKind == "github" ? "The workflow’s name" : "The address’s host") aria-label="Label" testId="block-label" width="15rem"
+                        if blockKind == "github"
+                          SettingRow(label="Repository", detail="As owner/name, or its github.com address.", noteId="", first=false)
+                            input value=blockRepo input=setBlockField("repo") placeholder="owner/name" aria-label="Repository" testId="block-repo" width="15rem"
+                          SettingRow(label="Workflow", detail="Its file, such as release.yml. Empty for the repository’s latest run.", noteId="", first=false)
+                            input value=blockWorkflow input=setBlockField("workflow") placeholder="Any workflow" aria-label="Workflow" testId="block-workflow" width="15rem"
+                          SettingRow(label="Branch", detail="", noteId="", first=false)
+                            input value=blockBranch input=setBlockField("branch") placeholder="Any branch" aria-label="Branch" testId="block-branch" width="15rem"
+                        else
+                          SettingRow(label="Address", detail="An HTTPS address that answers JSON.", noteId="", first=false)
+                            input value=blockUrl input=setBlockField("url") placeholder="https://" aria-label="Address" testId="block-url" width="15rem"
+                          SettingRow(label="Value", detail="Its path in the reply, such as data.items.0.count. Empty for the whole reply.", noteId="", first=false)
+                            input value=blockPath input=setBlockField("path") placeholder="data.count" aria-label="Value path" testId="block-path" width="15rem"
+                          SettingRow(label="Unit", detail="", noteId="", first=false)
+                            input value=blockSuffix input=setBlockField("suffix") placeholder="None" aria-label="Unit" testId="block-suffix" width="15rem"
+                          SettingRow(label="Bar Out Of", detail="The most the value can be, to draw it as a bar. Empty for none.", noteId="", first=false)
+                            input value=blockMax input=setBlockField("max") placeholder="No bar" aria-label="Bar out of" testId="block-max" width="15rem"
+                        row class=SettingRowBox border-top="1px solid -exact-separator" justify-content="flex-end" gap=8
+                          button press=cancelBlock buttonStyle="bordered" testId="block-cancel"
+                            text "Cancel"
+                          button press=saveBlock disabled=(not blockValid) buttonStyle="filled" testId="block-save"
+                            text (blockEditing == -1 ? "Add" : "Save")
+                    SettingsGroup(title="GitHub")
+                      SettingRow(label="Access Token", detail=(tokenState.set ? "Kept in your Keychain. GitHub rows can read private repositories and update each minute." : "Optional: for private repositories, or more than one GitHub row. A fine-grained token with read access to Actions is enough."), noteId="token-note", first=true)
+                        input type="password" value=tokenDraft input=setTokenDraft submit=saveToken placeholder=(tokenState.set ? "Replace token" : "github_pat_…") aria-label="GitHub access token" testId="token" width="11rem"
+                        button press=saveToken disabled=(tokenDraft.trim() == "") buttonStyle="bordered" testId="token-save"
+                          text "Save"
+                        if tokenState.set
+                          button press=clearToken buttonStyle="bordered" testId="token-clear"
+                            text "Remove"
                   if settingsPane == "iphone"
                     SettingsGroup(title="")
                       SettingRow(label="Share Activity with iPhone", detail=shareNote, noteId="share-note", first=true)
@@ -3022,14 +3224,14 @@ component SettingsGroup
     title: string
   slot
   view
-    column gap=8
+    column gap=6
       if title != ""
         text title class=SettingsHeading
       column class=SettingsCard
         children
 
-// A Settings row, as Raycast's: its title and a quiet line under it on the left, its control on
-// the right, a hairline above all but the first.
+// A Settings row, as Raycast's: its title on the left (a quiet line under it only when there is
+// one), its control on the right, a hairline above all but the first.
 component SettingRow
   props
     label: string
@@ -3223,29 +3425,62 @@ component ProcIcon
         if app == ""
           image "symbol:settings" font="-exact-title3" color="-exact-tertiary-label"
 
-// The desktop widget (app.json's `widgets`): the main window's last reading of the machine.
-component VitalsWidget
+// The desktop widget (app.json's `widgets`): its rows as many as the family holds, three in a
+// small one, three in each of a medium one's two columns, eight in a large one.
+component BoardWidgetEntry
+  inject
+    snapshot_viewport: WidgetViewport
   props
-    shows: string
-    cpu: number
-    memory: number
-    pressure: string
-    free: string
-    freeShare: number
+    items: WidgetItem[]
     updated: string
     ready: bool
+  view
+    BoardWidget(items=items, updated=updated, ready=ready, rows=(snapshot_viewport.height >= 250 ? 8 : 3), columns=(snapshot_viewport.width >= 250 and snapshot_viewport.height < 250 ? 2 : 1))
+
+// The widget's rows, the blocks Settings chose in order, `rows` to a column; when not `ready`,
+// why (`updated`).
+component BoardWidget
+  props
+    items: WidgetItem[]
+    updated: string
+    ready: bool
+    rows: number
+    columns: number
   view
     column gap=8 flex=1 justify-content="center" testId="widget"
       if not ready
         image "symbol:activity" width=28 height=28 color="-exact-secondary-label" aria-hidden=true
-        text "Open Magnitor to see your Mac’s load here." font="-exact-footnote" color="-exact-secondary-label" testId="widget-empty"
+        text updated font="-exact-footnote" color="-exact-secondary-label" testId="widget-empty"
       else
-        if shows != "disk"
-          Meter(label="CPU", value=`${round(cpu)}%`, share=cpu / 100, tint="blue", id="widget-cpu")
-          Meter(label="Memory", value=`${round(memory)}%`, share=memory / 100, tint=(pressure == "Critical" ? "red" : pressure == "Warning" ? "yellow" : "green"), id="widget-memory")
-        if shows != "system" and free != ""
-          Meter(label="Disk", value=`${free} free`, share=1 - freeShare, tint="purple", id="widget-disk")
+        if columns > 1
+          row gap=14 align-items="flex-start"
+            column gap=8 flex=1 min-width=0
+              for item in items.slice(0, rows) key=item.id
+                WidgetRow(item=item)
+            column gap=8 flex=1 min-width=0
+              for item in items.slice(rows, rows * 2) key=item.id
+                WidgetRow(item=item)
+        else
+          for item in items.slice(0, rows) key=item.id
+            WidgetRow(item=item)
         text updated font="-exact-caption2" color="-exact-tertiary-label" testId="widget-updated"
+
+// One of the widget's rows: a bar, or a status with a line under it.
+component WidgetRow
+  props
+    item: WidgetItem
+  view
+    if item.share >= 0
+      Meter(label=item.label, value=item.value, share=item.share, tint=item.tint, id=item.id)
+    else
+      column gap=1
+        row gap=6 align-items="center"
+          if item.tint != ""
+            column width=7 height=7 border-radius=4 flex-shrink=0 background-color=(item.tint == "red" ? "-exact-system-red" : item.tint == "yellow" ? "-exact-system-yellow" : item.tint == "orange" ? "-exact-system-orange" : item.tint == "green" ? "-exact-system-green" : item.tint == "purple" ? "-exact-system-purple" : item.tint == "gray" ? "-exact-system-gray" : "-exact-system-blue") aria-hidden=true
+          text item.label font="-exact-caption1" font-weight=600 color="-exact-secondary-label" flex=1 min-width=0 line-clamp=1
+          text item.value font="-exact-caption1" font-variant-numeric="tabular-nums" line-clamp=1 testId=item.id
+        if item.detail != ""
+          text item.detail font="-exact-caption2" color="-exact-tertiary-label" line-clamp=1 testId=`${item.id}-detail`
 
 // A labelled share and its bar, a row of the widget.
 component Meter
@@ -3253,7 +3488,7 @@ component Meter
     label: string
     value: string
     share: number
-    // "blue", "green", "yellow", "red" or "purple": the system colour of that name.
+    // "blue", "green", "yellow", "orange", "red", "purple" or "gray": the system colour of that name.
     tint: string
     id: string
   view
@@ -3262,4 +3497,4 @@ component Meter
         text label font="-exact-caption1" font-weight=600 color="-exact-secondary-label" flex=1
         text value font="-exact-caption1" font-variant-numeric="tabular-nums" testId=id
       column height=5 border-radius=3 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" overflow="hidden" aria-hidden=true
-        column width=`${max(0, min(1, share)) * 100}%` height=5 background-color=(tint == "red" ? "-exact-system-red" : tint == "yellow" ? "-exact-system-yellow" : tint == "green" ? "-exact-system-green" : tint == "purple" ? "-exact-system-purple" : "-exact-system-blue")
+        column width=`${max(0, min(1, share)) * 100}%` height=5 background-color=(tint == "red" ? "-exact-system-red" : tint == "yellow" ? "-exact-system-yellow" : tint == "orange" ? "-exact-system-orange" : tint == "green" ? "-exact-system-green" : tint == "purple" ? "-exact-system-purple" : tint == "gray" ? "-exact-system-gray" : "-exact-system-blue")

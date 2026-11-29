@@ -571,7 +571,7 @@ test "the list groups each app's processes, and its heading shows every process 
 test "a recorded shortcut is kept; a key without ⌘ or ⌃ is refused, and Clear forgets it"
   at "/settings"
   expect text "hotkey" == "Record Shortcut"
-  expect text "hotkey-note" == "Choose keys that open Magnitor from any app."
+  expect tree missing "hotkey-note"
   tap "hotkey"
   expect state recording == true
   expect text "hotkey-note" == "Press the keys together. Escape cancels."
@@ -583,7 +583,7 @@ test "a recorded shortcut is kept; a key without ⌘ or ⌃ is refused, and Clea
   expect state hotkey == "Control+Alt+Meta+S"
   expect state recording == false
   expect text "hotkey" == "⌃⌥⌘S"
-  expect text "hotkey-note" == "Press ⌃⌥⌘S in any app to open Magnitor."
+  expect tree missing "hotkey-note"
   tap "hotkey-clear"
   expect state hotkey == ""
   expect text "hotkey" == "Record Shortcut"
@@ -711,22 +711,116 @@ test "Never for both process limits reads no process"
   expect state procWatch == false
   expect state procPulse == 0
 
-test "the widget shows the last reading, as Settings previews it"
+test "the widget starts with no blocks, then shows the last reading, as Settings previews it"
   at "/settings"
   tap "pane-widget"
-  expect text "widget-empty" == "Open Magnitor to see your Mac’s load here."
+  clock data
+  expect state widgetBlockList.length == 0
+  expect text "widget-empty" == "Add blocks to the widget in Magnitor’s Settings."
+  tap "block-add"
+  tap "block-add-cpu"
+  clock data
+  tap "block-add"
+  tap "block-add-memory"
+  clock data
+  tap "block-add"
+  tap "block-add-disk"
+  clock data
+  expect state widgetBlockList.length == 3
   clock +5000
   clock data
   clock +5000
   clock data
-  expect text "widget-cpu" == "97%"
-  expect text "widget-memory" == "62%"
-  expect text "widget-disk" == "512 GB free"
-  type "widget-shows" "disk"
-  clock +5000
+  expect text "widget-1" == "97%"
+  expect text "widget-2" == "62%"
+  expect text "widget-3" == "512 GB free"
+  tap "block-remove-1"
+  tap "block-remove-2"
   clock data
-  expect tree missing "widget-cpu"
-  expect text "widget-disk" == "512 GB free"
+  expect tree missing "widget-1"
+  expect text "widget-3" == "512 GB free"
+  expect state widgetBlockList.length == 1
+
+// GitHub and JSON rows ask the network: refused here, so each says it couldn't, and the rest stay.
+test "a GitHub block is added, moved up and relabelled, as its file keeps it"
+  fail fetch "https://"
+  at "/settings"
+  tap "pane-widget"
+  tap "block-add"
+  tap "block-add-cpu"
+  clock data
+  tap "block-add"
+  tap "block-add-github"
+  expect text "block-save" == "Add"
+  type "block-repo" "https://github.com/rothxz/magnitor"
+  type "block-workflow" "release.yml"
+  type "block-branch" "master"
+  tap "block-save"
+  clock data
+  expect tree missing "block-repo"
+  expect text "block-detail-2" == "GitHub · rothxz/magnitor · release.yml · master"
+  expect text "widget-2" == "—"
+  expect text "widget-2-detail" == "Couldn’t reach GitHub"
+  tap "block-up-2"
+  clock data
+  expect state widgetBlockList.0 .id == 2
+  expect state widgetBlockList.1 .kind == "cpu"
+  expect state widgetBlockList.0 .repo == "rothxz/magnitor"
+  tap "block-edit-2"
+  type "block-label" "Release"
+  tap "block-save"
+  clock data
+  expect text "block-detail-2" == "GitHub · rothxz/magnitor · release.yml · master"
+  expect state widgetBlockList.0 .label == "Release"
+
+test "a JSON block needs an HTTPS address, and says when it can't load"
+  fail fetch "https://"
+  at "/settings"
+  tap "pane-widget"
+  tap "block-add"
+  tap "block-add-cpu"
+  clock data
+  tap "block-add"
+  tap "block-add-json"
+  type "block-url" "http://example.com/stats.json"
+  expect disabled "block-save"
+  type "block-url" "https://example.com/stats.json"
+  type "block-path" "data.users"
+  type "block-suffix" "users"
+  tap "block-save"
+  clock data
+  expect text "block-detail-2" == "JSON · https://example.com/stats.json › data.users"
+  expect text "widget-2" == "—"
+  expect text "widget-2-detail" == "Couldn’t reach the address"
+
+test "a GitHub token is kept, never shown, and removed"
+  at "/settings"
+  tap "pane-widget"
+  expect tree missing "token-clear"
+  type "token" "github_pat_test"
+  tap "token-save"
+  clock data
+  expect text "token" == ""
+  expect text "token-note" == "Kept in your Keychain. GitHub rows can read private repositories and update each minute."
+  tap "token-clear"
+  clock data
+  expect tree missing "token-clear"
+
+// Open at Login: under the agent the native module keeps it in memory, and registers nothing.
+test "Open at Login is on by default, once: switched off, it stays off"
+  at "/settings"
+  clock +10
+  clock data
+  expect state loginDefaulted == true
+  expect state loginState.enabled == true
+  expect tree missing "login-note"
+  tap "login-on"
+  clock data
+  expect state loginState.enabled == false
+  reload
+  clock +10
+  clock data
+  expect state loginState.enabled == false
 
 // Updates: under the agent the updater answers with this build's version and reaches no
 // network, so a test build (0.1.0, ad hoc) is up to date and offers no install.

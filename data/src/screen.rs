@@ -159,7 +159,7 @@ mod mac {
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, AnyThread, DefinedClass};
     use objc2_core_foundation::CFRetained;
-    use objc2_core_media::{CMSampleBuffer, CMTime};
+    use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
     use objc2_core_video::CVImageBuffer;
     use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
     use objc2_screen_capture_kit::{
@@ -169,7 +169,7 @@ mod mac {
     use objc2_core_foundation::CGRect;
     use std::ffi::{c_char, c_void};
     use std::sync::OnceLock;
-    use std::ptr::{addr_of, null};
+    use std::ptr::{addr_of, null, NonNull};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
     use std::time::Instant;
@@ -227,6 +227,34 @@ mod mac {
         });
         // SAFETY: a non-null address dlsym gave for that function, whose C signature `CreateImage` is.
         (function != 0).then(|| unsafe { std::mem::transmute::<usize, CreateImage>(function) })
+    }
+    /// CoreMedia's two reads of a sample, opened like VideoToolbox (`create_image`) and called in
+    /// place of objc2-core-media's, which link it: the desktop widget's library takes this crate
+    /// whole and links no CoreMedia, so its link failed. `None` if CoreMedia can't be found.
+    struct Media {
+        image_buffer: unsafe extern "C" fn(sample: *const c_void) -> *mut CVImageBuffer,
+        attachments: unsafe extern "C" fn(sample: *const c_void, create: u8) -> *const c_void,
+    }
+    fn media() -> Option<&'static Media> {
+        static MEDIA: OnceLock<Option<Media>> = OnceLock::new();
+        MEDIA
+            .get_or_init(|| {
+                // SAFETY: NUL-terminated strings; the framework stays loaded (never `dlclose`d), and
+                // each non-null address is that function, whose C signature its field's type is.
+                unsafe {
+                    let handle = dlopen(c"/System/Library/Frameworks/CoreMedia.framework/CoreMedia".as_ptr(), RTLD_LAZY);
+                    if handle.is_null() {
+                        return None;
+                    }
+                    let image_buffer = dlsym(handle, c"CMSampleBufferGetImageBuffer".as_ptr());
+                    let attachments = dlsym(handle, c"CMSampleBufferGetSampleAttachmentsArray".as_ptr());
+                    if image_buffer.is_null() || attachments.is_null() {
+                        return None;
+                    }
+                    Some(Media { image_buffer: std::mem::transmute(image_buffer), attachments: std::mem::transmute(attachments) })
+                }
+            })
+            .as_ref()
     }
     #[link(name = "ImageIO", kind = "framework")]
     extern "C" {
@@ -297,8 +325,11 @@ mod mac {
                 if kind != SCStreamOutputType::Screen || !complete(sample) {
                     return;
                 }
-                // SAFETY: a screen sample's buffer, retained for as long as it is kept.
-                let Some(buffer) = (unsafe { sample.image_buffer() }) else { return };
+                let Some(media) = media() else { return };
+                // SAFETY: a screen sample's buffer (CoreMedia's Get rule: not ours until retained),
+                // retained here for as long as it is kept.
+                let buffer = unsafe { (media.image_buffer)(sample as *const CMSampleBuffer as *const c_void) };
+                let Some(buffer) = NonNull::new(buffer).map(|b| unsafe { CFRetained::retain(b) }) else { return };
                 let latest = self.ivars();
                 *lock(&latest.frame) = Some(Sent(buffer));
                 latest.ready.notify_one();
@@ -328,10 +359,10 @@ mod mac {
     fn complete(sample: &CMSampleBuffer) -> bool {
         // SAFETY: the array and its first dictionary are the sample's, alive while it is; the
         // status is a CFNumber, read as the integer it is.
+        let Some(media) = media() else { return false };
         unsafe {
-            let Some(array) = sample.sample_attachments_array(false) else { return false };
-            let array = &*array as *const _ as *const c_void;
-            if CFArrayGetCount(array) < 1 {
+            let array = (media.attachments)(sample as *const CMSampleBuffer as *const c_void, 0);
+            if array.is_null() || CFArrayGetCount(array) < 1 {
                 return false;
             }
             let info = CFArrayGetValueAtIndex(array, 0);
@@ -486,7 +517,8 @@ mod mac {
                 let config = SCStreamConfiguration::new();
                 config.setWidth(width);
                 config.setHeight(height);
-                config.setMinimumFrameInterval(CMTime::new(1, FPS));
+                // CMTimeMake(1, FPS), written out: calling it would link CoreMedia (`media`).
+                config.setMinimumFrameInterval(CMTime { value: 1, timescale: FPS, flags: CMTimeFlags::Valid, epoch: 0 });
                 config.setPixelFormat(u32::from_be_bytes(*b"BGRA"));
                 config.setShowsCursor(true);
                 config.setQueueDepth(5);

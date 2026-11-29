@@ -61,21 +61,22 @@
     {
       "kind": "vitals",
       "title": "Magnitor",
-      "description": "Your Mac's CPU, memory and free disk space.",
+      "description": "The blocks you choose in Magnitor's Settings: your Mac's load, GitHub workflows and more.",
       "families": [
         "systemSmall",
-        "systemMedium"
+        "systemMedium",
+        "systemLarge"
       ],
-      "component": "VitalsWidget",
-      "props": "VitalsWidgetProps",
-      "refresh": "widgetVitals",
+      "component": "BoardWidgetEntry",
+      "props": "BoardWidgetProps",
+      "refresh": "widgetBoard",
+      "requiresSecrets": false,
       "preview": {
-        "shows": "all",
-        "cpu": 23,
-        "memory": 61,
-        "pressure": "Normal",
-        "free": "212 GB",
-        "freeShare": 0.43,
+        "items": [
+          {"id": "widget-1", "label": "CPU", "value": "23%", "detail": "", "share": 0.23, "tint": "blue"},
+          {"id": "widget-2", "label": "Memory", "value": "61%", "detail": "", "share": 0.61, "tint": "green"},
+          {"id": "widget-3", "label": "Release", "value": "Passing", "detail": "main · 9:38", "share": -1, "tint": "green"}
+        ],
         "updated": "Updated 9:41",
         "ready": true
       }

@@ -355,6 +355,39 @@ test "the round button opens the app menu, and Share with iPhone turns sharing o
   expect state shareControl == false
   expect text "footer-status" == ""
 
+// Settings… in the app menu is a link to the Settings window: a click follows it (a link with a
+// `press` of its own is never followed on the Mac). AppKit's popover closes as Settings becomes
+// key, and its panel with it; under the agent the status item's popover stays until its own
+// rules close it, so the item closes it here.
+test "Settings… in the app menu opens the Settings window, and the menu goes with the popover"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "open-menu"
+  clock +200
+  expect state panel == "app"
+  tap "act-settings"
+  clock +300
+  tap "status-item"
+  clock settle
+  expect state actionsOpen == false
+
+// Settings' sidebar (chips where the window is narrow) chooses the pane it shows.
+test "Settings opens at General, and its panes each show their own rows"
+  at "/settings"
+  expect state settingsPane == "general"
+  expect tree has "hotkey"
+  expect tree missing "alerts-on"
+  tap "pane-alerts"
+  expect state settingsPane == "alerts"
+  expect tree has "alerts-on"
+  expect tree missing "hotkey"
+  tap "pane-about"
+  expect tree has "update-auto"
+  tap "pane-general"
+  tap "settings-hero-about"
+  expect state settingsPane == "about"
+
 test "↓ moves the app menu's highlight round its rows, and Escape closes it"
   clock +2000 real
   tap "status-item"
@@ -590,6 +623,7 @@ test "the menu bar item shows the chosen icon, or the load in its place"
 
 test "CPU held over its limit for the chosen time posts one alert; memory under its limit posts none"
   at "/settings"
+  tap "pane-alerts"
   prefer permission.notifications granted
   tap "alerts-on"
   expect state alertsOn == true
@@ -620,6 +654,7 @@ test "no alert while alerts are off"
 
 test "a process busy for the chosen time, and one whose memory keeps growing, each alert once"
   at "/settings"
+  tap "pane-alerts"
   prefer permission.notifications granted
   tap "alerts-on"
   type "proc-busy-for" "60"
@@ -666,6 +701,7 @@ test "a process busy for the chosen time, and one whose memory keeps growing, ea
 
 test "Never for both process limits reads no process"
   at "/settings"
+  tap "pane-alerts"
   tap "alerts-on"
   type "proc-cpu-limit" "0"
   type "proc-grow-limit" "0"
@@ -677,6 +713,7 @@ test "Never for both process limits reads no process"
 
 test "the widget shows the last reading, as Settings previews it"
   at "/settings"
+  tap "pane-widget"
   expect text "widget-empty" == "Open Magnitor to see your Mac’s load here."
   clock +5000
   clock data
@@ -695,6 +732,7 @@ test "the widget shows the last reading, as Settings previews it"
 // network, so a test build (0.1.0, ad hoc) is up to date and offers no install.
 test "Settings says the build is up to date, checks again on Check Now, and keeps Check Automatically"
   at "/settings"
+  tap "pane-about"
   clock data
   expect text "update-status" == "Magnitor 0.1.0 is up to date."
   expect text "update-note" == "Magnitor checks GitHub for a new version at launch and every six hours."
@@ -1017,6 +1055,7 @@ test "Go's module cache can't go to the Trash, so Developer Files runs its comma
 
 test "Settings adds a folder to look in, whose projects Developer Files lists too"
   at "/settings"
+  tap "pane-files"
   tap "scan-add-button"
   pick "scan-add" "tools/volume"
   clock data
@@ -1041,6 +1080,7 @@ test "Settings adds a folder to look in, whose projects Developer Files lists to
 
 test "the monthly developer files reminder starts counting when alerts go on"
   at "/settings"
+  tap "pane-alerts"
   expect state remindCheckedAt == 0
   prefer permission.notifications granted
   tap "alerts-on"
@@ -1051,6 +1091,7 @@ test "the monthly developer files reminder starts counting when alerts go on"
 
 test "sharing with an iPhone makes a one-time code, serves, and a new code replaces it"
   at "/settings"
+  tap "pane-iphone"
   expect state shareOn == false
   expect tree missing "share-code"
   tap "share-on"

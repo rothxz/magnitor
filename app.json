@@ -4,8 +4,10 @@
     "macos": {
       "minimumOS": "14.0",
       "window": {
-        "width": 360,
-        "height": 620
+        "width": 760,
+        "height": 560,
+        "minWidth": 360,
+        "minHeight": 420
       },
       "activationPolicy": "accessory"
     },

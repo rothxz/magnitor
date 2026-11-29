@@ -446,6 +446,10 @@ fn actionDestructive(id: string): bool = id == "act-stop-share" or id == "item-s
 // Storage's rows also take Raycast's file chords: ⌘↵ Show in Finder, ⌘⇧C Copy Path, ⌃X Move
 // to Trash, and ⌘R measures again (`storeChord`).
 fn actionKeys(id: string, kind: string): string = id == "act-settings" ? "⌘ ," : id == "act-quit" ? "⌘ Q" : id == "item-open" ? "↵" : not storeKind(kind) ? "" : id == "item-reveal" ? "⌘ ↵" : id == "item-copy" ? "⌘ ⇧ C" : id == "item-trash" ? "⌃ X" : id == "item-rescan" ? "⌘ R" : ""
+// Settings' panes, as Raycast's sidebar lists its own: a title and a symbol in a coloured tile.
+fn paneTitle(p: string): string = p == "alerts" ? "Alerts" : p == "widget" ? "Widget" : p == "iphone" ? "iPhone" : p == "files" ? "Developer Files" : p == "about" ? "About" : "General"
+fn paneIcon(p: string): string = p == "alerts" ? "symbol:notifications-fill" : p == "widget" ? "symbol:layers" : p == "iphone" ? "symbol:smartphone" : p == "files" ? "symbol:package" : p == "about" ? "symbol:info" : "symbol:settings"
+fn paneTint(p: string): string = p == "alerts" ? "light-dark(#FF3B30, #FF453A)" : p == "widget" ? "light-dark(#007AFF, #0A84FF)" : p == "iphone" ? "light-dark(#34C759, #30D158)" : p == "files" ? "light-dark(#FF9500, #FF9F0A)" : p == "about" ? "light-dark(#AF52DE, #BF5AF2)" : "light-dark(#8E8E93, #636366)"
 // The menu bar item's title when it shows the load instead of an icon: "–" before a reading.
 // A command past about three lines of the detail's width folds to three, with Show More.
 fn longCommand(command: string): bool = command.length > 150
@@ -468,6 +472,7 @@ fn countText(n: number, more: number): string = more > 0 ? `${processes(n)} · $
 
 shape MotionPrefs
   prefersReducedMotion: bool
+  width: number
 
 // The segmented controls in Liquid Glass (NSGlassEffectView on macOS 26 and later): a glass
 // capsule, and on it a brighter glass pill under the chosen segment. They keep their tab and
@@ -689,6 +694,120 @@ style PanelRow
   border-radius = 8
   :hover
     background-color = "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))"
+
+// Settings, after Raycast's: a sidebar of panes, each a coloured tile and its title, the chosen
+// one in a soft rounded fill; on the right, the pane's rows in rounded cards, each row its title
+// and a quiet line under it on the left and its control on the right, hairlines between them.
+style SideItem
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 10
+  min-height = 34
+  padding-left = 8
+  padding-right = 8
+  border-radius = 8
+
+style SideItemOn
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 10
+  min-height = 34
+  padding-left = 8
+  padding-right = 8
+  border-radius = 8
+  background-color = "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.1))"
+
+// A pane's chip, where the window is too narrow for the sidebar.
+style PaneChip
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 6
+  flex-shrink = 0
+  padding-top = 4
+  padding-bottom = 4
+  padding-left = 6
+  padding-right = 10
+  border-radius = 999
+
+style PaneChipOn
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 6
+  flex-shrink = 0
+  padding-top = 4
+  padding-bottom = 4
+  padding-left = 6
+  padding-right = 10
+  border-radius = 999
+  background-color = "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
+
+style PaneTile
+  display = "flex"
+  align-items = "center"
+  justify-content = "center"
+  flex-shrink = 0
+  width = 22
+  height = 22
+  border-radius = 6
+
+style SettingsCard
+  display = "flex"
+  flex-direction = "column"
+  padding-left = 14
+  padding-right = 14
+  border-radius = 12
+  background-color = "light-dark(rgba(0,0,0,0.035), rgba(255,255,255,0.05))"
+  border = "1px solid light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.06))"
+
+style SettingsHeading
+  font = "-exact-headline"
+  font-weight = 600
+  padding-left = 2
+
+style SettingRowBox
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  box-sizing = "border-box"
+  gap = 12
+  min-height = 48
+  padding-top = 10
+  padding-bottom = 10
+
+// The shortcut recorder: a field like Raycast's hotkey, ringed in the accent while it listens.
+style HotkeyField
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  justify-content = "center"
+  box-sizing = "border-box"
+  min-height = 28
+  padding-left = 12
+  padding-right = 12
+  border-radius = 8
+  background-color = "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.08))"
+  border = "1px solid light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.12))"
+
+style HotkeyFieldOn
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  justify-content = "center"
+  box-sizing = "border-box"
+  min-height = 28
+  padding-left = 12
+  padding-right = 12
+  border-radius = 8
+  background-color = "light-dark(rgba(0,122,255,0.08), rgba(10,132,255,0.16))"
+  border = "1px solid -exact-system-blue"
+
+style SettingDetail
+  font = "-exact-footnote"
+  color = "-exact-secondary-label"
 
 component Magnitor
   // The tab the popover shows: "tasks" (Activity, the first), "storage" or "ports".
@@ -929,6 +1048,9 @@ component Magnitor
   // longer one spends less. Not longer than five: `tasks.rs` takes a reading over ten seconds
   // old as no base for a rate, and would wait a second for a fresh one each time.
   state refresh = 3 persist
+  // Settings' pane, chosen in its sidebar (or its chips, where the window is narrow).
+  state settingsPane = "general"
+  derive settingsWide = motion.width >= 600
 
   // Updates: asked afresh each launch (the clock's epoch differs) and at each pulse. The
   // Settings window asks when it opens, and on Check Now.
@@ -1110,9 +1232,13 @@ component Magnitor
     hidePopover("stats")
     close()
   action follow(url: string)
+    if actionsOpen
+      closeActions()
     nav = go(nav, url)
   action closeSettings
     nav = back(nav)
+  action showPane(p: string)
+    settingsPane = p
   // A panel opens with its first row highlighted; the focus stays where it was, and the
   // popover's key handler hears ↑ ↓ Return Escape from there. It shows at once, partly faded,
   // and steps to full; closing makes it inert at once, steps it out and unmounts it.
@@ -1536,6 +1662,9 @@ component Magnitor
   // Put away (Linux's tray window closed) while Settings shows: the next opening is the panel.
   action popover(e: ToggleEvent)
     shown = e.newState == "open"
+    // Put away (Settings… taking the focus, a click elsewhere): its panel goes with it.
+    if e.newState != "open" and actionsOpen
+      closeActions()
     if not shown and settingsBelow
       nav = back(nav)
   action sample
@@ -2631,9 +2760,12 @@ component Magnitor
                       else if panelKind == "item" and si == 0
                         text itemTitle class=PanelSection white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="actions-item"
                       for id in actionShown.filter(x => actionSection(x) == sec) key=id
-                        // Settings… and Update open the Settings window, a link's to open.
+                        // Settings… and Update open the Settings window, a link's to open. No
+                        // `press` here: on the Mac a link with a press runs it and never follows
+                        // its href. The panel closes as the popover does (`popover`), or as the
+                        // link navigates in place (`follow`).
                         if id == "act-update" or id == "act-settings"
-                          link id=id href="/settings" target="settings" press=closeActions role="menuitem" aria-label=actionTitle(id, itemKind, actionFlag, shareCode, update.latest) class=PanelRow background-color=(actionLit == id ? "light-dark(rgba(0,0,0,0.07), rgba(255,255,255,0.1))" : "transparent") testId=id
+                          link id=id href="/settings" target="settings" role="menuitem" aria-label=actionTitle(id, itemKind, actionFlag, shareCode, update.latest) class=PanelRow background-color=(actionLit == id ? "light-dark(rgba(0,0,0,0.07), rgba(255,255,255,0.1))" : "transparent") testId=id
                             image actionIcon(id, itemKind, actionFlag) class=PanelIcon color=(id == "act-update" ? "-exact-system-blue" : "-exact-label") aria-hidden=true
                             text (id == "act-settings" ? "Settings" : actionTitle(id, itemKind, actionFlag, shareCode, update.latest)) class=PanelTitle color=(id == "act-update" ? "-exact-system-blue" : "-exact-label")
                             Keys(keys=actionKeys(id, itemKind))
@@ -2651,231 +2783,268 @@ component Magnitor
                       text "Cancel"
                     button press=confirmAsked class=ConfirmGo testId=`${confirmKind}-confirm`
                       text confirmLabel color="white" font-weight=600
+        // Settings, after Raycast's: a sidebar of panes on the left (chips over the pane where
+        // the window is narrow, as Settings over the app is elsewhere), and the chosen pane on
+        // the right, its rows in rounded cards.
         if e.name == "settings"
-          column navigationKey=`${e.id}` navigationScroll="settings-form" position="absolute" inset=0 display="flex" flex-direction="column" testId="settings"
-            header display="flex" align-items="center"
-              text "Settings" role="heading" aria-level=1 flex=1
-              // In a window of its own on the Mac; elsewhere Settings is a screen over the app.
-              if not inWindow
-                button press=closeSettings testId="settings-done"
-                  text "Done"
+          row navigationKey=`${e.id}` position="absolute" inset=0 align-items="stretch" testId="settings"
             // The folder pickers' answers (Developer Files' folders).
             input id="scan-add" display="none" change=pickedScanFolder
             input id="scan-skip" display="none" change=pickedScanSkip
-            list id="settings-form" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
-              section
-                header
-                  text "Keyboard Shortcut"
-                row
-                  text "Open Magnitor"
-                  row gap=6 align-items="center"
-                    button id="hotkey" tabindex=0 buttonStyle="bordered" press=record key=recordKey blur=stopRecording aria-label=(hotkey == "" ? "Record Shortcut" : `Shortcut ${chordText(hotkey, tray)}. Record another`) testId="hotkey"
-                      text (recording ? "Type Shortcut…" : hotkey == "" ? "Record Shortcut" : chordText(hotkey, tray))
-                    if hotkey != "" and not recording
-                      button press=clearHotkey aria-label="Clear Shortcut" testId="hotkey-clear"
-                        image "symbol:close"
-                footer
-                  text hotkeyFooter testId="hotkey-note"
-              section
-                header
-                  text "Menu Bar"
-                row
-                  text "Show"
-                  select value=trayShow change=setTrayShow aria-label="Menu bar item shows" testId="tray-show"
-                    option "Icon" value="icon"
-                    option "CPU Usage" value="cpu"
-                    option "CPU and Memory" value="both"
-                if trayShow == "icon"
-                  row
-                    text "Icon"
-                    row role="radiogroup" aria-label="Menu bar icon" testId="tray-icon"
-                      for icon in ["waveform", "gauge", "cpu", "memory", "disk", "chart"] key=icon
-                        button role="radio" aria-checked=(trayIcon == icon) press=setTrayIcon(icon) aria-label=trayIconName(icon) testId=`tray-icon-${icon}`
-                          image trayIconSymbol(icon)
-                footer
-                  text (trayShow == "icon" ? "The icon Magnitor shows in the menu bar." : "The menu bar shows your Mac’s load, read every two seconds.") testId="tray-note"
-              section
-                header
-                  text "Activity Monitor"
-                row
-                  text "Update Every"
-                  select value=`${refresh}` change=setRefresh aria-label="Update Activity Monitor every" testId="refresh"
-                    for n in [1, 2, 3, 5] key=n
-                      option sustainText(n) value=`${n}`
-                footer
-                  text "How often the process list reads your Mac while it’s open. Less often uses less CPU." testId="refresh-note"
-              section
-                header
-                  text "iPhone"
-                row
-                  text "Share Activity with iPhone"
-                  input type="checkbox" switch checked=shareOn change=setShareOn aria-label="Share Activity with iPhone" testId="share-on"
-                if shareOn
-                  // A phone that proved the code: allowed only by the person at the Mac, who
-                  // compares the digits both screens show.
-                  if sharePendingId != ""
-                    row gap=8 align-items="center" testId="share-pending"
+            if settingsWide
+              column width="13rem" flex-shrink=0 padding-top=14 padding-bottom=12 padding-left=10 padding-right=10 gap=2 background-color="light-dark(rgba(0,0,0,0.03), rgba(255,255,255,0.03))" border-right="1px solid -exact-separator" role="tablist" aria-orientation="vertical" aria-label="Settings" testId="settings-sidebar"
+                row gap=10 align-items="center" padding-left=8 padding-right=8 padding-bottom=12
+                  column class=PaneTile width=30 height=30 border-radius=8 background-color="-exact-system-blue" aria-hidden=true
+                    image trayIconSymbol(trayIcon) font="-exact-callout" color="white"
+                  column gap=0 min-width=0
+                    text "Magnitor" font="-exact-headline" font-weight=600
+                    text (update.current != "" ? `Version ${update.current}` : "Settings") class=SettingDetail testId="settings-version"
+                for p in ["general", "alerts", "widget", "iphone", "files", "about"] key=p
+                  button role="tab" aria-selected=(settingsPane == p) press=showPane(p) appearance="none" class=(settingsPane == p ? SideItemOn : SideItem) testId=`pane-${p}`
+                    column class=PaneTile background-color=paneTint(p) aria-hidden=true
+                      image paneIcon(p) font="-exact-caption1" color="white"
+                    text paneTitle(p) font="-exact-body" color="-exact-label" flex=1 text-align="left"
+            column flex=1 min-width=0 display="flex" flex-direction="column"
+              header display="flex" align-items="center" padding-top=14 padding-bottom=10 padding-left=24 padding-right=24
+                text (settingsWide ? paneTitle(settingsPane) : "Settings") role="heading" aria-level=1 font="-exact-title2" font-weight=700 flex=1 testId="settings-title"
+                // In a window of its own on the Mac; elsewhere Settings is a screen over the app.
+                if not inWindow
+                  button press=closeSettings testId="settings-done"
+                    text "Done"
+              if not settingsWide
+                row role="tablist" aria-label="Settings" flex-shrink=0 flex-wrap="wrap" gap=4 padding-left=16 padding-right=16 padding-bottom=8 testId="settings-chips"
+                  for p in ["general", "alerts", "widget", "iphone", "files", "about"] key=p
+                    button role="tab" aria-selected=(settingsPane == p) press=showPane(p) appearance="none" class=(settingsPane == p ? PaneChipOn : PaneChip) testId=`pane-${p}`
+                      column class=PaneTile width=18 height=18 border-radius=5 background-color=paneTint(p) aria-hidden=true
+                        image paneIcon(p) font="-exact-caption2" color="white"
+                      text paneTitle(p) font="-exact-footnote" font-weight=500 white-space="nowrap"
+              scroll id="settings-form" flex=1 min-height=0
+                column gap=22 padding-left=(settingsWide ? 24 : 16) padding-right=(settingsWide ? 24 : 16) padding-top=4 padding-bottom=24 max-width="45rem"
+                  if settingsPane == "general"
+                    // The welcome card, as Raycast's: the app, and what it does.
+                    row class=SettingsCard flex-direction="row" gap=14 align-items="center" padding-top=12 padding-bottom=12 testId="settings-hero"
+                      column class=PaneTile width=52 height=52 border-radius=12 background-color="-exact-system-blue" aria-hidden=true
+                        image trayIconSymbol(trayIcon) font="-exact-title2" color="white"
                       column flex=1 min-width=0 gap=2
-                        text `${sharePendingName} wants to pair` testId="share-pending-name"
-                        text `Allow it only if your iPhone shows ${sharePendingCheck}.` font="-exact-footnote" color="-exact-secondary-label" testId="share-pending-check"
-                      button press=denyDevice testId="share-deny"
-                        text "Don’t Allow"
-                      button press=allowDevice buttonStyle="filled" testId="share-allow"
-                        text "Allow"
-                  if shareCode != "" and shareCodeValid
-                    row
-                      text "Pairing Code" flex=1
-                      text shareCode font-variant-numeric="tabular-nums" testId="share-code"
-                      button press=copyShareCode aria-label="Copy Code" testId="share-copy"
-                        image "symbol:sf/doc.on.doc"
-                    row
-                      button press=makeShareCode testId="share-new-code"
-                        text "New Code"
-                  else
-                    row
-                      button press=makeShareCode testId="share-pair"
-                        text "Pair an iPhone…"
-                  row
-                    text "Address" flex=1
-                    text (shareAddress != "" ? shareAddress : "Not on a network") color="-exact-secondary-label" testId="share-address"
-                  row
-                    text "Allow Control from iPhone"
-                    input type="checkbox" switch checked=shareControl change=setShareControl aria-label="Allow Control from iPhone" testId="share-control"
-                  if shareControl
-                    row
-                      text "Turn Off Control After"
-                      select value=`${shareControlOff}` change=setShareControlOff aria-label="Turn off control after" testId="share-control-off"
-                        for n in [15, 30, 60] key=n
-                          option `${minutesText(n)} unused` value=`${n}`
-                        option "Never" value="0"
-                  if shareControl and not sharePointer
-                    row
-                      column flex=1 min-width=0 gap=2
-                        text "The trackpad needs Accessibility access"
-                        text "Allow Magnitor in Privacy & Security › Accessibility. Magnitor checks again within a minute." font="-exact-footnote" color="-exact-secondary-label" testId="share-pointer-note"
-                      button press=openAccessibility testId="share-accessibility"
-                        text "Open Settings"
-                footer
-                  text shareNote testId="share-note"
-              if shareOn and shareDevices.length > 0
-                section
-                  header
-                    text "Paired iPhones"
-                  for d in shareDevices key=deviceId(d)
-                    row gap=8 align-items="center" delete=removeDevice(d)
-                      text deviceName(d) flex=1 min-width=0 testId=`share-device-${deviceId(d)}`
-                      if deviceName(d) == shareController
-                        text "Active now" font="-exact-footnote" color="-exact-system-orange" testId=`share-active-${deviceId(d)}`
-                      button press=removeDevice(d) destructive=true testId=`share-remove-${deviceId(d)}`
-                        text "Remove"
-                  footer
-                    text "Only these iPhones are answered. A removed iPhone needs a new code to pair again." testId="share-devices-note"
-              section
-                header
-                  text "Desktop Widget"
-                row
-                  text "Keep Widget Up to Date"
-                  input type="checkbox" switch checked=widgetOn change=setWidgetOn aria-label="Keep Widget Up to Date" testId="widget-on"
-                row
-                  text "Shows"
-                  select value=widgetShows change=setWidgetShows disabled=(not widgetOn) aria-label="Widget shows" testId="widget-shows"
-                    option "CPU, Memory and Disk" value="all"
-                    option "CPU and Memory" value="system"
-                    option "Disk Space" value="disk"
-                row justify-content="center"
-                  // The widget as the desktop shows it, at the small size.
-                  column width=158 height=158 padding=14 border-radius=22 background-color="-exact-secondary-background" aria-label="Widget preview" testId="widget-preview"
-                    VitalsWidget(shows=widgetPreview.shows, cpu=widgetPreview.cpu, memory=widgetPreview.memory, pressure=widgetPreview.pressure, free=widgetPreview.free, freeShare=widgetPreview.freeShare, updated=widgetPreview.updated, ready=widgetPreview.ready)
-                footer
-                  text "To add the widget, Control-click the desktop, choose Edit Widgets, then find Magnitor. Magnitor updates it each minute while it runs." testId="widget-note"
-              section
-                header
-                  text "Alerts"
-                row
-                  text "Notify Me"
-                  input type="checkbox" switch checked=alertsOn change=setAlertsOn aria-label="Notify Me" testId="alerts-on"
-                row
-                  text "CPU Over"
-                  select value=`${cpuLimit}` change=setCpuLimit disabled=(not alertsOn) aria-label="CPU over" testId="cpu-limit"
-                    for n in [0, 50, 70, 80, 90, 95] key=n
-                      option limitText(n) value=`${n}`
-                row
-                  text "Memory Over"
-                  select value=`${memoryLimit}` change=setMemoryLimit disabled=(not alertsOn) aria-label="Memory over" testId="memory-limit"
-                    for n in [0, 70, 80, 90, 95] key=n
-                      option limitText(n) value=`${n}`
-                row
-                  text "Free Disk Under"
-                  select value=`${diskLimit}` change=setDiskLimit disabled=(not alertsOn) aria-label="Free disk space under" testId="disk-limit"
-                    for n in [0, 5, 10, 20, 50] key=n
-                      option diskLimitText(n) value=`${n}`
-                row
-                  text "For at Least"
-                  select value=`${sustain}` change=setSustain disabled=(not alertsOn) aria-label="For at least" testId="sustain"
-                    for n in [10, 30, 60, 300] key=n
-                      option sustainText(n) value=`${n}`
-                row
-                  text "One Process Over"
-                  select value=`${procCpuLimit}` change=setProcCpuLimit disabled=(not alertsOn) aria-label="One process's CPU over" testId="proc-cpu-limit"
-                    for n in [0, 80, 100, 200, 400] key=n
-                      option limitText(n) value=`${n}`
-                row
-                  text "Busy For"
-                  select value=`${procBusyFor}` change=setProcBusyFor disabled=(not alertsOn or procCpuLimit == 0) aria-label="One process busy for" testId="proc-busy-for"
-                    for n in [60, 120, 300, 600, 1800] key=n
-                      option sustainText(n) value=`${n}`
-                row
-                  text "Memory Grows By"
-                  select value=`${procGrowLimit}` change=setProcGrowLimit disabled=(not alertsOn) aria-label="One process's memory grows by, in ten minutes" testId="proc-grow-limit"
-                    for n in [0, 1, 2, 4] key=n
-                      option diskLimitText(n) value=`${n}`
-                row
-                  text "Developer Files Over"
-                  select value=`${cleanRemind}` change=setCleanRemind disabled=(not alertsOn) aria-label="Remind me monthly when developer files to clean up are over" testId="clean-remind"
-                    for n in [0, 5, 10, 20, 50] key=n
-                      option diskLimitText(n) value=`${n}`
-                row
-                  button press=testAlert disabled=(not alertsOn or notifying.state == "denied") testId="test-alert"
-                    text "Send Test Notification"
-                footer
-                  text alertsNote testId="alerts-note"
-              section
-                header
-                  text "Developer Files"
-                for f, n in scanFolders key=f
-                  row
-                    text f flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`scan-folder-${n}`
-                    button press=removeScanFolder(f) aria-label=`Stop looking in ${f}` testId=`scan-folder-${n}-remove`
-                      image "symbol:minus-circle"
-                row
-                  button press=addScanFolder testId="scan-add-button"
-                    text "Also Look In…"
-                for f, n in scanSkip key=f
-                  row
-                    text `Not in ${f}` flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`scan-skip-${n}`
-                    button press=removeScanSkip(f) aria-label=`Look in ${f} again` testId=`scan-skip-${n}-remove`
-                      image "symbol:minus-circle"
-                row
-                  button press=addScanSkip testId="scan-skip-button"
-                    text "Leave Out a Folder…"
-                footer
-                  text "Magnitor looks for build folders in your home folder. Add folders on other drives, or leave out ones it shouldn’t touch." testId="scan-note"
-              section
-                header
-                  text "Updates"
-                row
-                  text "Check Automatically"
-                  input type="checkbox" switch checked=autoUpdate change=setAutoUpdate aria-label="Check for Updates Automatically" testId="update-auto"
-                row
-                  text updateStatus flex=1 testId="update-status"
-                  if update.available and update.canInstall
-                    button press=installUpdate disabled=updating buttonStyle="filled" testId="update-install"
-                      text (updating ? "Installing…" : "Install and Relaunch")
-                  else
-                    button press=recheckUpdate disabled=(not current(update)) testId="update-check"
-                      text "Check Now"
-                footer
-                  text updateFooter testId="update-note"
+                        text "Magnitor" font="-exact-headline" font-weight=600
+                        text "Activity, storage and ports for your Mac, from the menu bar." class=SettingDetail
+                      button press=showPane("about") buttonStyle="bordered" testId="settings-hero-about"
+                        text "About"
+                    SettingsGroup(title="")
+                      SettingRow(label="Magnitor Hotkey", detail=hotkeyFooter, noteId="hotkey-note", first=true)
+                        // The recorder, as Raycast's: a field that takes the focus on the click itself,
+                        // as a macOS shortcut recorder (a custom view) does, so the keys typed next are
+                        // its own. A native button never takes a click's focus on the Mac, and then the
+                        // keys went to whatever held it.
+                        row id="hotkey" role="button" tabindex=0 press=record key=recordKey blur=stopRecording aria-label=(hotkey == "" ? "Record Shortcut" : `Shortcut ${chordText(hotkey, tray)}. Record another`) class=(recording ? HotkeyFieldOn : HotkeyField) testId="hotkey"
+                          text (recording ? "Type Shortcut…" : hotkey == "" ? "Record Shortcut" : chordText(hotkey, tray)) font="-exact-callout" font-weight=500 color=(recording ? "-exact-system-blue" : "-exact-label") white-space="nowrap"
+                        if hotkey != "" and not recording
+                          button press=clearHotkey aria-label="Clear Shortcut" buttonStyle="bordered" testId="hotkey-clear"
+                            image "symbol:refresh"
+                    SettingsGroup(title="Menu Bar")
+                      SettingRow(label="Show", detail=(trayShow == "icon" ? "The icon Magnitor shows in the menu bar." : "The menu bar shows your Mac’s load, read every two seconds."), noteId="tray-note", first=true)
+                        select value=trayShow change=setTrayShow aria-label="Menu bar item shows" testId="tray-show"
+                          option "Icon" value="icon"
+                          option "CPU Usage" value="cpu"
+                          option "CPU and Memory" value="both"
+                      if trayShow == "icon"
+                        SettingRow(label="Icon", detail="", noteId="", first=false)
+                          row role="radiogroup" aria-label="Menu bar icon" gap=4 flex-wrap="wrap" justify-content="flex-end" testId="tray-icon"
+                            for icon in ["waveform", "gauge", "cpu", "memory", "disk", "chart"] key=icon
+                              button role="radio" aria-checked=(trayIcon == icon) press=setTrayIcon(icon) appearance="none" aria-label=trayIconName(icon) display="flex" align-items="center" justify-content="center" width=32 height=32 border-radius=8 background-color=(trayIcon == icon ? "light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.14))" : "transparent") testId=`tray-icon-${icon}`
+                                image trayIconSymbol(icon) color=(trayIcon == icon ? "-exact-label" : "-exact-secondary-label")
+                    SettingsGroup(title="Activity Monitor")
+                      SettingRow(label="Update Every", detail="How often the process list reads your Mac while it’s open. Less often uses less CPU.", noteId="refresh-note", first=true)
+                        select value=`${refresh}` change=setRefresh aria-label="Update Activity Monitor every" testId="refresh"
+                          for n in [1, 2, 3, 5] key=n
+                            option sustainText(n) value=`${n}`
+                  if settingsPane == "alerts"
+                    SettingsGroup(title="")
+                      SettingRow(label="Notify Me", detail=alertsNote, noteId="alerts-note", first=true)
+                        input type="checkbox" switch checked=alertsOn change=setAlertsOn aria-label="Notify Me" testId="alerts-on"
+                    SettingsGroup(title="Your Mac")
+                      SettingRow(label="CPU Over", detail="", noteId="", first=true)
+                        select value=`${cpuLimit}` change=setCpuLimit disabled=(not alertsOn) aria-label="CPU over" testId="cpu-limit"
+                          for n in [0, 50, 70, 80, 90, 95] key=n
+                            option limitText(n) value=`${n}`
+                      SettingRow(label="Memory Over", detail="", noteId="", first=false)
+                        select value=`${memoryLimit}` change=setMemoryLimit disabled=(not alertsOn) aria-label="Memory over" testId="memory-limit"
+                          for n in [0, 70, 80, 90, 95] key=n
+                            option limitText(n) value=`${n}`
+                      SettingRow(label="Free Disk Under", detail="", noteId="", first=false)
+                        select value=`${diskLimit}` change=setDiskLimit disabled=(not alertsOn) aria-label="Free disk space under" testId="disk-limit"
+                          for n in [0, 5, 10, 20, 50] key=n
+                            option diskLimitText(n) value=`${n}`
+                      SettingRow(label="For at Least", detail="How long CPU or memory stays over its limit before Magnitor tells you.", noteId="sustain-note", first=false)
+                        select value=`${sustain}` change=setSustain disabled=(not alertsOn) aria-label="For at least" testId="sustain"
+                          for n in [10, 30, 60, 300] key=n
+                            option sustainText(n) value=`${n}`
+                    SettingsGroup(title="One Process")
+                      SettingRow(label="CPU Over", detail="", noteId="", first=true)
+                        select value=`${procCpuLimit}` change=setProcCpuLimit disabled=(not alertsOn) aria-label="One process's CPU over" testId="proc-cpu-limit"
+                          for n in [0, 80, 100, 200, 400] key=n
+                            option limitText(n) value=`${n}`
+                      SettingRow(label="Busy For", detail="", noteId="", first=false)
+                        select value=`${procBusyFor}` change=setProcBusyFor disabled=(not alertsOn or procCpuLimit == 0) aria-label="One process busy for" testId="proc-busy-for"
+                          for n in [60, 120, 300, 600, 1800] key=n
+                            option sustainText(n) value=`${n}`
+                      SettingRow(label="Memory Grows By", detail="In ten minutes.", noteId="proc-grow-note", first=false)
+                        select value=`${procGrowLimit}` change=setProcGrowLimit disabled=(not alertsOn) aria-label="One process's memory grows by, in ten minutes" testId="proc-grow-limit"
+                          for n in [0, 1, 2, 4] key=n
+                            option diskLimitText(n) value=`${n}`
+                    SettingsGroup(title="Developer Files")
+                      SettingRow(label="Remind Me Over", detail="Once a month, when the developer files you can clean up pass this size.", noteId="clean-remind-note", first=true)
+                        select value=`${cleanRemind}` change=setCleanRemind disabled=(not alertsOn) aria-label="Remind me monthly when developer files to clean up are over" testId="clean-remind"
+                          for n in [0, 5, 10, 20, 50] key=n
+                            option diskLimitText(n) value=`${n}`
+                    SettingsGroup(title="")
+                      SettingRow(label="Test Notification", detail="See how Magnitor’s alerts look.", noteId="test-alert-note", first=true)
+                        button press=testAlert disabled=(not alertsOn or notifying.state == "denied") buttonStyle="bordered" testId="test-alert"
+                          text "Send"
+                  if settingsPane == "widget"
+                    // The widget as the desktop shows it, at the small size, on a backdrop as
+                    // Raycast previews its window modes.
+                    row class=SettingsCard flex-direction="row" gap=16 align-items="center" flex-wrap="wrap" padding-top=14 padding-bottom=14
+                      column flex="1 1 200px" min-width=0 gap=4
+                        text "Desktop Widget" font="-exact-headline" font-weight=600
+                        text "To add the widget, Control-click the desktop, choose Edit Widgets, then find Magnitor. Magnitor updates it each minute while it runs." class=SettingDetail testId="widget-note"
+                      column flex-shrink=0 padding=18 border-radius=14 background-color="light-dark(rgba(10,132,255,0.16), rgba(10,132,255,0.22))" align-items="center" justify-content="center"
+                        column width=158 height=158 padding=14 border-radius=22 background-color="-exact-secondary-background" box-shadow="0 6px 18px rgba(0,0,0,0.25)" aria-label="Widget preview" testId="widget-preview"
+                          VitalsWidget(shows=widgetPreview.shows, cpu=widgetPreview.cpu, memory=widgetPreview.memory, pressure=widgetPreview.pressure, free=widgetPreview.free, freeShare=widgetPreview.freeShare, updated=widgetPreview.updated, ready=widgetPreview.ready)
+                    SettingsGroup(title="")
+                      SettingRow(label="Keep Widget Up to Date", detail="", noteId="", first=true)
+                        input type="checkbox" switch checked=widgetOn change=setWidgetOn aria-label="Keep Widget Up to Date" testId="widget-on"
+                      SettingRow(label="Shows", detail="", noteId="", first=false)
+                        select value=widgetShows change=setWidgetShows disabled=(not widgetOn) aria-label="Widget shows" testId="widget-shows"
+                          option "CPU, Memory and Disk" value="all"
+                          option "CPU and Memory" value="system"
+                          option "Disk Space" value="disk"
+                  if settingsPane == "iphone"
+                    SettingsGroup(title="")
+                      SettingRow(label="Share Activity with iPhone", detail=shareNote, noteId="share-note", first=true)
+                        input type="checkbox" switch checked=shareOn change=setShareOn aria-label="Share Activity with iPhone" testId="share-on"
+                    if shareOn
+                      SettingsGroup(title="Pairing")
+                        // A phone that proved the code: allowed only by the person at the Mac, who
+                        // compares the digits both screens show.
+                        if sharePendingId != ""
+                          row class=SettingRowBox testId="share-pending"
+                            column flex=1 min-width=0 gap=2
+                              text `${sharePendingName} wants to pair` testId="share-pending-name"
+                              text `Allow it only if your iPhone shows ${sharePendingCheck}.` class=SettingDetail testId="share-pending-check"
+                            button press=denyDevice testId="share-deny"
+                              text "Don’t Allow"
+                            button press=allowDevice buttonStyle="filled" testId="share-allow"
+                              text "Allow"
+                        if shareCode != "" and shareCodeValid
+                          SettingRow(label="Pairing Code", detail="", noteId="", first=(sharePendingId == ""))
+                            text shareCode font="-exact-title3" font-weight=600 font-variant-numeric="tabular-nums" testId="share-code"
+                            button press=copyShareCode aria-label="Copy Code" buttonStyle="bordered" testId="share-copy"
+                              image "symbol:copy"
+                            button press=makeShareCode buttonStyle="bordered" testId="share-new-code"
+                              text "New Code"
+                        else
+                          SettingRow(label="Pair an iPhone", detail="Makes a one-time code for Magnitor Remote.", noteId="share-pair-note", first=(sharePendingId == ""))
+                            button press=makeShareCode buttonStyle="bordered" testId="share-pair"
+                              text "Pair…"
+                        SettingRow(label="Address", detail="", noteId="", first=false)
+                          text (shareAddress != "" ? shareAddress : "Not on a network") color="-exact-secondary-label" testId="share-address"
+                      SettingsGroup(title="Control")
+                        SettingRow(label="Allow Control from iPhone", detail="", noteId="", first=true)
+                          input type="checkbox" switch checked=shareControl change=setShareControl aria-label="Allow Control from iPhone" testId="share-control"
+                        if shareControl
+                          SettingRow(label="Turn Off Control After", detail="", noteId="", first=false)
+                            select value=`${shareControlOff}` change=setShareControlOff aria-label="Turn off control after" testId="share-control-off"
+                              for n in [15, 30, 60] key=n
+                                option `${minutesText(n)} unused` value=`${n}`
+                              option "Never" value="0"
+                        if shareControl and not sharePointer
+                          SettingRow(label="The trackpad needs Accessibility access", detail="Allow Magnitor in Privacy & Security › Accessibility. Magnitor checks again within a minute.", noteId="share-pointer-note", first=false)
+                            button press=openAccessibility buttonStyle="bordered" testId="share-accessibility"
+                              text "Open Settings"
+                    if shareOn and shareDevices.length > 0
+                      SettingsGroup(title="Paired iPhones")
+                        for d, n in shareDevices key=deviceId(d)
+                          row class=SettingRowBox border-top=(n == 0 ? "none" : "1px solid -exact-separator")
+                            column class=PaneTile width=28 height=28 border-radius=7 background-color="light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.1))" aria-hidden=true
+                              image "symbol:smartphone" font="-exact-footnote" color="-exact-secondary-label"
+                            text deviceName(d) flex=1 min-width=0 testId=`share-device-${deviceId(d)}`
+                            if deviceName(d) == shareController
+                              text "Active now" font="-exact-footnote" color="-exact-system-orange" testId=`share-active-${deviceId(d)}`
+                            button press=removeDevice(d) destructive=true testId=`share-remove-${deviceId(d)}`
+                              text "Remove"
+                      text "Only these iPhones are answered. A removed iPhone needs a new code to pair again." class=SettingDetail padding-left=2 margin-top=-14 testId="share-devices-note"
+                  if settingsPane == "files"
+                    text "Magnitor looks for build folders in your home folder. Add folders on other drives, or leave out ones it shouldn’t touch." class=SettingDetail padding-left=2 testId="scan-note"
+                    SettingsGroup(title="Also Look In")
+                      for f, n in scanFolders key=f
+                        row class=SettingRowBox border-top=(n == 0 ? "none" : "1px solid -exact-separator")
+                          image "symbol:document" color="-exact-secondary-label" aria-hidden=true
+                          text f flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`scan-folder-${n}`
+                          button press=removeScanFolder(f) appearance="none" aria-label=`Stop looking in ${f}` testId=`scan-folder-${n}-remove`
+                            image "symbol:minus-circle" color="-exact-secondary-label"
+                      row class=SettingRowBox border-top=(scanFolders.length == 0 ? "none" : "1px solid -exact-separator")
+                        text (scanFolders.length == 0 ? "Only your home folder" : "") class=SettingDetail flex=1
+                        button press=addScanFolder buttonStyle="bordered" testId="scan-add-button"
+                          text "Add Folder…"
+                    SettingsGroup(title="Leave Out")
+                      for f, n in scanSkip key=f
+                        row class=SettingRowBox border-top=(n == 0 ? "none" : "1px solid -exact-separator")
+                          image "symbol:minus" color="-exact-secondary-label" aria-hidden=true
+                          text `Not in ${f}` flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`scan-skip-${n}`
+                          button press=removeScanSkip(f) appearance="none" aria-label=`Look in ${f} again` testId=`scan-skip-${n}-remove`
+                            image "symbol:minus-circle" color="-exact-secondary-label"
+                      row class=SettingRowBox border-top=(scanSkip.length == 0 ? "none" : "1px solid -exact-separator")
+                        text (scanSkip.length == 0 ? "Nothing left out" : "") class=SettingDetail flex=1
+                        button press=addScanSkip buttonStyle="bordered" testId="scan-skip-button"
+                          text "Leave Out a Folder…"
+                  if settingsPane == "about"
+                    column class=SettingsCard align-items="center" gap=6 padding-top=22 padding-bottom=20
+                      column class=PaneTile width=64 height=64 border-radius=15 background-color="-exact-system-blue" aria-hidden=true
+                        image trayIconSymbol(trayIcon) font="-exact-title1" color="white"
+                      text "Magnitor" font="-exact-title3" font-weight=700
+                      text (update.current != "" ? `Version ${update.current}` : "") class=SettingDetail testId="about-version"
+                    SettingsGroup(title="Updates")
+                      SettingRow(label="Check Automatically", detail=updateFooter, noteId="update-note", first=true)
+                        input type="checkbox" switch checked=autoUpdate change=setAutoUpdate aria-label="Check for Updates Automatically" testId="update-auto"
+                      row class=SettingRowBox border-top="1px solid -exact-separator"
+                        text updateStatus flex=1 min-width=0 testId="update-status"
+                        if update.available and update.canInstall
+                          button press=installUpdate disabled=updating buttonStyle="filled" testId="update-install"
+                            text (updating ? "Installing…" : "Install and Relaunch")
+                        else
+                          button press=recheckUpdate disabled=(not current(update)) buttonStyle="bordered" testId="update-check"
+                            text "Check Now"
+
+// A titled group of Settings' rows, as Raycast's: its title over a rounded card.
+component SettingsGroup
+  props
+    title: string
+  slot
+  view
+    column gap=8
+      if title != ""
+        text title class=SettingsHeading
+      column class=SettingsCard
+        children
+
+// A Settings row, as Raycast's: its title and a quiet line under it on the left, its control on
+// the right, a hairline above all but the first.
+component SettingRow
+  props
+    label: string
+    detail: string
+    noteId: string
+    first: bool
+  slot
+  view
+    row class=SettingRowBox border-top=(first ? "none" : "1px solid -exact-separator")
+      column flex=1 min-width=0 gap=2
+        text label font="-exact-body"
+        if detail != ""
+          text detail class=SettingDetail testId=noteId
+      row gap=6 align-items="center" flex-shrink=0
+        children
 
 // A label and its value, a row of the process inspector.
 component Field

@@ -608,7 +608,7 @@ style ActionsCard
   -exact-glass-tint = "light-dark(rgba(255,255,255,0.4), rgba(58,60,68,0.4))"
   border-radius = 18
   border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.14))"
-  box-shadow = "0 10px 24px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.2)"
+  box-shadow = "0 6px 14px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.2)"
 
 // A confirmation, as Raycast's: a glass card in the middle of the popover over a dimmed list,
 // its question, then Cancel and the red command side by side. Drawn in the popover, as the
@@ -2066,7 +2066,9 @@ component Magnitor
             button id="status-item" -exact-menu="status" popovertarget="stats" aria-label=trayLabel testId="status-item"
               if trayShow == "icon"
                 image trayIconSymbol(trayIcon)
-          column id="stats" popover=(tray ? "manual" : "auto") toggle=popover width=360 height=600 visibility=(settingsBelow ? "hidden" : "visible") display="flex" flex-direction="column" testId="stats"
+          // On the Mac it is AppKit's popover, whose glass has no setting of its own: the
+          // colour is laid over it, its alpha how much the list behind still shows.
+          column id="stats" popover=(tray ? "manual" : "auto") toggle=popover width=360 height=600 visibility=(settingsBelow ? "hidden" : "visible") display="flex" flex-direction="column" background-color="light-dark(rgba(255,255,255,0.35), rgba(28,28,32,0.55))" testId="stats"
             // A phone asking to pair, or acting on the Mac now: said where the person looks first.
             if shareOn and (sharePendingId != "" or shareController != "")
               row padding-top=10 padding-left=12 padding-right=12

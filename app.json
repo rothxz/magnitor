@@ -48,7 +48,12 @@
       "crate": "magnitor-data",
       "type": "magnitor_data::Magnitor"
     },
-    "placement": "worker"
+    "placement": "worker",
+    "platforms": {
+      "web": {
+        "placement": "main"
+      }
+    }
   },
   "widgets": [
     {

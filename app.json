@@ -9,7 +9,8 @@
       },
       "activationPolicy": "accessory"
     },
-    "linux": {}
+    "linux": {},
+    "android": {}
   },
   "deploy": {
     "store": {
@@ -47,7 +48,12 @@
       "crate": "magnitor-data",
       "type": "magnitor_data::Magnitor"
     },
-    "placement": "worker"
+    "placement": "worker",
+    "platforms": {
+      "web": {
+        "placement": "main"
+      }
+    }
   },
   "widgets": [
     {

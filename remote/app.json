@@ -5,6 +5,7 @@
   "id": "com.magnitor.remote",
   "start_url": "/",
   "display": "standalone",
+  "modules": ["mac-window"],
   "app": {
     "id": "com.magnitor.remote",
     "name": "Magnitor Remote"
@@ -18,6 +19,7 @@
         "ipad"
       ]
     },
+    "android": {},
     "macos": {
       "minimumOS": "14.0",
       "window": {
@@ -29,8 +31,18 @@
   "deploy": {
     "store": {
       "web": "0",
-      "ios": "0",
+      "ios": "A",
+      "android": "A",
       "macos": "0"
+    },
+    "channels": {
+      "prod": "appdrop"
+    },
+    "signing": {
+      "key": "magnitor-remote",
+      "keys": {
+        "magnitor-remote": "29D2MqsTaPD7IXlO63HWpSYZ+XLn/4RVtRvyUVooMq8="
+      }
     }
   },
   "icons": [
@@ -39,6 +51,12 @@
       "sizes": "1024x1024",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

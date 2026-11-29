@@ -10,7 +10,9 @@
 // AppKit's NSPopover pointing at the item, with the system's material (Liquid
 // Glass on macOS 26 and later). A folder's row opens its contents in the popover.
 //
-// The gear in the popover's footer (and ⌘,) opens Settings, the Mac's Settings window: a
+// The popover's footer is Raycast's: on the left a round button opens the app menu (its own
+// commands and Magnitor Remote's), on the right a pill runs the highlighted row's primary
+// command (Return) and opens its Actions (⌘K). Settings (⌘,) is the Mac's Settings window: a
 // keyboard shortcut that opens the popover from any app, what the menu bar item shows, the
 // desktop widget (app.json's `widgets`, drawn by `VitalsWidget` from the reading `saveWidget`
 // keeps) and alerts, a notification when the CPU, memory or free disk space crosses a limit, or
@@ -288,6 +290,18 @@ shape Sharing
   error: string
   // Whether Magnitor has Accessibility access, which the iPhone's trackpad needs.
   pointer: bool
+  // Whether the pairing code still works: it works once, for ten minutes.
+  codeValid: bool
+  // A phone that proved the code, waiting to be allowed: its id, name, the six digits it
+  // shows, and its line for `shareDevices` (data/src/guard.rs's `Device::line`); "" for none.
+  pendingId: string
+  pendingName: string
+  pendingCheck: string
+  pendingLine: string
+  // The phone that acted on the Mac in the last fifteen seconds, by name; "" for none.
+  controller: string
+  // Seconds since control was allowed or last used; 0 while it's off.
+  controlIdle: number
 
 shape ShareCode
   code: string
@@ -342,6 +356,10 @@ shape VitalsWidgetProps
 fn sliceColor(id: string): string = id == "caches" ? "-exact-system-orange" : id == "derived" ? "-exact-system-red" : id == "documents" ? "-exact-system-blue" : id == "downloads" ? "-exact-system-teal" : id == "desktop" ? "-exact-system-indigo" : id == "pictures" ? "-exact-system-green" : id == "movies" ? "-exact-system-purple" : "-exact-system-yellow"
 
 // A share as Finder words it: 9.3%, <0.1%.
+// A paired phone as `shareDevices` keeps it: "<id> <x> <y> <name>" (data/src/guard.rs's `Device::line`).
+fn deviceId(line: string): string = line.slice(0, line.indexOf(" "))
+fn deviceName(line: string): string = line.split(" ").slice(3).join(" ")
+fn minutesText(n: number): string = n == 60 ? "1 hour" : `${n} ${n == 1 ? "minute" : "minutes"}`
 fn percentText(share: number): string = share > 0 and share < 0.001 ? "<0.1%" : `${round(share * 1000) / 10}%`
 
 // An item by the name of the app that keeps it, when `names` (one per item, in order, from
@@ -364,6 +382,24 @@ fn devPlace(i: DevItem): string = i.group == "project" ? `${i.kind} · ${i.place
 fn purgeText(n: number, bytes: number): string = `Delete ${n == 1 ? "the item" : `the ${itemsText(n)}`} Magnitor moved to the Trash for good, freeing ${sizeText(bytes)}? They can’t be put back. Nothing else in the Trash is touched.`
 fn cmdText(c: DevCommand): string = `Run ${c.command}? ${c.detail}`
 fn cleanText(n: number, bytes: number): string = `Move ${itemsText(n)} (${sizeText(bytes)}) to the Trash? Each is rebuilt or downloaded again when a project needs it. Delete them from the Trash to free the space.`
+// One item, from a folder's contents or Developer Files, asked about before it goes.
+fn trashQuestion(name: string, bytes: number, dev: bool): string = dev ? `Move ${name} (${sizeText(bytes)}) to the Trash? It’s rebuilt or downloaded again when a project needs it.` : `Move ${name} (${sizeText(bytes)}) to the Trash? You can put it back from the Trash until you empty it.`
+// Storage's folders as data/src/lib.rs's FOLDERS has them, from home.
+fn sliceFolder(id: string): string = id == "caches" ? "Library/Caches" : id == "derived" ? "Library/Developer/Xcode/DerivedData" : id == "documents" ? "Documents" : id == "downloads" ? "Downloads" : id == "desktop" ? "Desktop" : id == "pictures" ? "Pictures" : id == "movies" ? "Movies" : id == "music" ? "Music" : ""
+// Each folder's symbol, drawn on its colour from the pie.
+fn sliceSymbol(id: string): string = id == "caches" ? "symbol:package" : id == "derived" ? "symbol:sf/hammer.fill" : id == "documents" ? "symbol:document" : id == "downloads" ? "symbol:download" : id == "desktop" ? "symbol:sf/menubar.dock.rectangle" : id == "pictures" ? "symbol:photo" : id == "movies" ? "symbol:sf/film" : "symbol:sf/music.note"
+// A path as a person pastes it: one from home as `~/Downloads/x`, an absolute one as it is.
+fn homePath(p: string): string = p.startsWith("/") ? p : `~/${p}`
+// A Storage row's kind, by its key and the screen it is on ("slice", "file" or "dev"): the
+// overview's Developer Files card ("devcard") or a folder ("slice"), an item in a folder
+// ("file"), and in Developer Files a project folder or cache ("dev") or a tool's command ("cmd").
+fn rowKind(key: string, screen: string): string = screen == "dev" ? (key.startsWith("cmd:") ? "cmd" : "dev") : screen == "file" ? "file" : key == "dev" ? "devcard" : "slice"
+fn storeKind(kind: string): bool = kind == "slice" or kind == "devcard" or kind == "file" or kind == "dev" or kind == "cmd"
+// What a Storage row's primary command turns on: a developer file chosen (Deselect), or a
+// command Magnitor can run here (Run…, else Copy Command).
+fn storeFlag(key: string, items: DevItem[], flipped: string[], cmds: DevCommand[]): bool = items.filter(i => i.path == key and chosenNow(i, flipped)).length > 0 or cmds.filter(c => `cmd:${c.id}` == key and c.available).length > 0
+// A developer file as the Trash's question names it.
+fn devTrashName(i: DevItem): string = i.group == "project" ? `${i.kind} in “${i.name}”` : `“${i.name}”`
 
 // A server's second line: its project, its executable when the name isn't it, how long it has run.
 fn portDetail(s: Server): string = [s.project, s.image != "" ? s.image : (s.process != s.name ? s.process : ""), s.running].filter(x => x != "").join(" · ")
@@ -395,7 +431,25 @@ fn checkProblem(c: GlobalShortcutCheck, linux: bool): string = c.registered ? ""
 // The menu bar item's symbol for each icon style.
 fn trayIconSymbol(icon: string): string = icon == "gauge" ? "symbol:sf/gauge.with.dots.needle.33percent" : icon == "cpu" ? "symbol:sf/cpu" : icon == "memory" ? "symbol:sf/memorychip" : icon == "disk" ? "symbol:sf/internaldrive" : icon == "chart" ? "symbol:sf/chart.pie" : "symbol:sf/waveform.path.ecg"
 fn trayIconName(icon: string): string = icon == "gauge" ? "Gauge" : icon == "cpu" ? "Chip" : icon == "memory" ? "Memory" : icon == "disk" ? "Disk" : icon == "chart" ? "Pie Chart" : "Waveform"
+// An actions panel row's title, by id: what its search matches. `act-` rows are the app menu's,
+// `item-` rows a process's (`kind` "proc", an app's when `group`) or a server's ("port"), or
+// those of the app ("app"), the process ("info") or the server ("portDetail") a details page
+// shows.
+fn actionTitle(id: string, kind: string, group: bool, code: string, latest: string): string = id == "act-share" ? "Share with iPhone" : id == "act-pair" ? "Pair an iPhone…" : id == "act-copy-code" ? `Copy Pairing Code ${code}` : id == "act-control" ? "Allow Control from iPhone" : id == "act-stop-share" ? "Stop Sharing" : id == "act-update" ? `Update to ${latest}…` : id == "act-settings" ? "Settings…" : id == "act-quit" ? "Quit Magnitor" : id == "item-open" ? (kind == "slice" ? "Show Contents" : kind == "devcard" ? "Show Developer Files" : kind == "file" ? "Show in Finder" : kind == "dev" ? (group ? "Deselect" : "Select") : kind == "cmd" ? (group ? "Run…" : "Copy Command") : kind == "port" ? "Show Details" : group ? "Show Processes" : "Show Info") : id == "item-browse" ? "Open in Browser" : id == "item-reveal" ? (kind.startsWith("port") ? "Show Folder in Finder" : "Show in Finder") : id == "item-copy" ? "Copy Path" : id == "item-copy-url" ? "Copy URL" : id == "item-copy-command" ? "Copy Command" : id == "item-quit" ? "Quit" : id == "item-stop" ? "Stop" : id == "item-force" ? (kind.startsWith("port") ? "Force Stop" : "Force Quit") : id == "item-restart" ? "Restart" : id == "item-quit-all" ? "Quit All" : id == "item-force-all" ? "Force Quit All" : id == "item-force-restart" ? "Force Restart" : id == "item-trash" ? "Move to Trash" : id == "item-rescan" ? "Measure Again" : ""
+fn actionIcon(id: string, kind: string, flag: bool): string = id == "act-share" ? "symbol:smartphone" : id == "act-pair" ? "symbol:add" : id == "act-copy-code" ? "symbol:copy" : id == "act-control" ? "symbol:adjust" : id == "act-stop-share" ? "symbol:stop" : id == "act-update" ? "symbol:install" : id == "act-settings" ? "symbol:settings" : id == "act-quit" ? "symbol:sign-out" : id == "item-open" ? (kind == "file" ? "symbol:search" : kind == "slice" or kind == "devcard" ? "symbol:list" : kind == "dev" ? "symbol:checkmark" : kind == "cmd" ? (flag ? "symbol:play" : "symbol:copy") : "symbol:info") : id == "item-browse" ? "symbol:link" : id == "item-reveal" ? "symbol:document" : id == "item-copy" or id == "item-copy-url" or id == "item-copy-command" ? "symbol:copy" : id == "item-quit" or id == "item-quit-all" ? "symbol:close" : id == "item-stop" ? "symbol:stop" : id == "item-force" or id == "item-force-all" ? "symbol:alert" : id == "item-restart" or id == "item-force-restart" or id == "item-rescan" ? "symbol:refresh" : id == "item-trash" ? "symbol:delete" : ""
+// The section a row sits in: the app's own, Magnitor Remote's, an item's primary action (under
+// its name, as Raycast's), its others, and what ends it.
+fn actionSection(id: string): string = id == "act-update" or id == "act-settings" or id == "act-quit" ? "app" : id.startsWith("act-") ? "remote" : id == "item-quit" or id == "item-stop" or id == "item-force" or id == "item-restart" or id == "item-quit-all" or id == "item-force-all" or id == "item-force-restart" or id == "item-trash" ? "danger" : id == "item-open" ? "primary" : "item"
+// Red, as Raycast marks a row that ends something at once.
+fn actionDestructive(id: string): bool = id == "act-stop-share" or id == "item-stop" or id == "item-force" or id == "item-force-all" or id == "item-force-restart" or id == "item-trash"
+// Its chord, drawn as keycaps; "" for none. An item's primary action is Return's, as Raycast's;
+// Storage's rows also take Raycast's file chords: ⌘↵ Show in Finder, ⌘⇧C Copy Path, ⌃X Move
+// to Trash, and ⌘R measures again (`storeChord`).
+fn actionKeys(id: string, kind: string): string = id == "act-settings" ? "⌘ ," : id == "act-quit" ? "⌘ Q" : id == "item-open" ? "↵" : not storeKind(kind) ? "" : id == "item-reveal" ? "⌘ ↵" : id == "item-copy" ? "⌘ ⇧ C" : id == "item-trash" ? "⌃ X" : id == "item-rescan" ? "⌘ R" : ""
 // The menu bar item's title when it shows the load instead of an icon: "–" before a reading.
+// A command past about three lines of the detail's width folds to three, with Show More.
+fn longCommand(command: string): bool = command.length > 150
+
 fn trayTitle(show: string, v: Vitals): string = v.pressure == "" ? (show == "cpu" ? "CPU –" : "CPU – · MEM –") : show == "cpu" ? `CPU ${round(v.cpu)}%` : `CPU ${round(v.cpu)}% · MEM ${round(v.memory)}%`
 
 fn number(v: string): number = match parseNumber(v) { case some(n) => n, case none => 0 }
@@ -411,6 +465,9 @@ fn rowLabel(p: Proc): string =p.group ? `${p.name}, ${p.detail}, ${p.cpu} percen
 fn appEndText(how: string, name: string, n: number): string = how == "force" ? `Force quit “${name}”? It ends at once, and anything unsaved in it is lost.` : how == "quitAll" ? `Quit all ${processes(n)} of “${name}”?` : how == "forceAll" ? `Force quit all ${processes(n)} of “${name}”? They end at once, and anything unsaved is lost.` : how == "restart" ? `Quit “${name}” and open it again?` : how == "forceRestart" ? `Force quit all of “${name}” and open it again? Anything unsaved is lost.` : `Quit “${name}”?`
 fn appEndLabel(how: string): string = how == "force" ? "Force Quit" : how == "quitAll" ? "Quit All" : how == "forceAll" ? "Force Quit All" : how == "restart" ? "Restart" : how == "forceRestart" ? "Force Restart" : "Quit"
 fn countText(n: number, more: number): string = more > 0 ? `${processes(n)} · ${more} more match: search to find one` : processes(n)
+
+shape MotionPrefs
+  prefersReducedMotion: bool
 
 // The segmented controls in Liquid Glass (NSGlassEffectView on macOS 26 and later): a glass
 // capsule, and on it a brighter glass pill under the chosen segment. They keep their tab and
@@ -440,15 +497,6 @@ style SegmentOn
   padding-left = 12
   padding-right = 12
 
-style Action
-  flex = 1
-  padding-top = 7
-  padding-bottom = 7
-  border-radius = 8
-  background-color = "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
-  align-items = "center"
-  justify-content = "center"
-
 // A small choice beside the amount Developer Files has chosen.
 style Chip
   padding-top = 4
@@ -465,6 +513,182 @@ style Label
 style LabelOn
   color = "-exact-label"
   font-weight = 600
+
+// The footer's pill, as Raycast's: one glass capsule holding its commands.
+style FooterPill
+  backgroundMaterial = "glass"
+  border-radius = 999
+  border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
+  padding = 3
+  gap = 2
+  align-items = "center"
+  flex-shrink = 0
+
+// The round button on the footer's left, as Raycast's: a glass circle around the mark.
+style FooterRound
+  display = "flex"
+  align-items = "center"
+  justify-content = "center"
+  width = 30
+  height = 30
+  flex-shrink = 0
+  border-radius = 999
+  backgroundMaterial = "glass"
+  border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
+  :hover
+    background-color = "light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.08))"
+
+// A command in the pill: its title and its keys, lit under the pointer.
+style FooterCommand
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 6
+  padding-top = 3
+  padding-bottom = 3
+  padding-left = 10
+  padding-right = 4
+  border-radius = 999
+  :hover
+    background-color = "light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.08))"
+
+// A list's row, as Raycast's: one line in its card with no hairlines, its icon, title and
+// detail on the left and its figures on the right, in a rounded fill while highlighted (↑ ↓):
+// `ListRowLit`. No fill under the pointer: a class chosen by a condition can't carry `:hover`.
+style ListRow
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 10
+  min-height = 36
+  padding-top = 6
+  padding-bottom = 6
+  padding-left = 8
+  padding-right = 8
+  border-radius = 10
+
+style ListRowLit
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 10
+  min-height = 36
+  padding-top = 6
+  padding-bottom = 6
+  padding-left = 8
+  padding-right = 8
+  border-radius = 10
+  background-color = "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.1))"
+
+// A keycap, as Raycast draws its shortcuts: a small rounded square, outlined, faintly filled.
+style Keycap
+  display = "flex"
+  align-items = "center"
+  justify-content = "center"
+  box-sizing = "border-box"
+  min-width = 18
+  height = 18
+  padding-left = 4
+  padding-right = 4
+  border-radius = 5
+  background-color = "light-dark(rgba(0,0,0,0.03), rgba(255,255,255,0.04))"
+  border = "1px solid light-dark(rgba(0,0,0,0.16), rgba(255,255,255,0.2))"
+
+style KeycapText
+  font = "-exact-caption2"
+  font-weight = 500
+  color = "-exact-secondary-label"
+
+// A panel's card, as Raycast's: Liquid Glass (macOS 26's NSGlassEffectView) lightly tinted, so
+// the list shows blurred through it, with a hairline edge, a deep soft shadow lifting it off the
+// list and round corners. No `overflow: hidden`: on the Mac a glass card that clips clips its own
+// shadow away, and the scroll inside already clips the rows.
+style ActionsCard
+  position = "absolute"
+  bottom = 8
+  width = "19.5rem"
+  backgroundMaterial = "glass"
+  -exact-glass-tint = "light-dark(rgba(255,255,255,0.4), rgba(58,60,68,0.4))"
+  border-radius = 18
+  border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.14))"
+  box-shadow = "0 6px 14px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.2)"
+
+// A confirmation, as Raycast's: a glass card in the middle of the popover over a dimmed list,
+// its question, then Cancel and the red command side by side. Drawn in the popover, as the
+// Actions panel is: a `dialog` goes to the window's top layer, and the menu bar app's window
+// stays hidden behind the popover, so it never showed; an `alertdialog` would be an NSAlert,
+// and the popover closes when another window takes the focus.
+style ConfirmCard
+  width = "17rem"
+  padding = 16
+  gap = 14
+  backgroundMaterial = "glass"
+  -exact-glass-tint = "light-dark(rgba(255,255,255,0.55), rgba(58,60,68,0.55))"
+  border-radius = 18
+  border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.14))"
+  box-shadow = "0 18px 48px rgba(0,0,0,0.35)"
+
+style ConfirmCancel
+  flex = 1
+  padding-top = 7
+  padding-bottom = 7
+  border-radius = 8
+  align-items = "center"
+  justify-content = "center"
+  background-color = "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
+
+style ConfirmGo
+  flex = 1
+  padding-top = 7
+  padding-bottom = 7
+  border-radius = 8
+  align-items = "center"
+  justify-content = "center"
+  background-color = "-exact-system-red"
+
+// A section's title in the panel: small and quiet, in line with the rows' symbols.
+style PanelSection
+  font = "-exact-footnote"
+  font-weight = 500
+  color = "-exact-secondary-label"
+  padding-top = 5
+  padding-bottom = 5
+  padding-left = 8
+
+// A row's symbol: outlined, in the row's colour, as Raycast's.
+style PanelIcon
+  font = "-exact-callout"
+  width = 16
+  text-align = "center"
+  color = "-exact-label"
+
+// A row's title: the body's size, as Raycast's, on one line.
+style PanelTitle
+  font = "-exact-body"
+  flex = 1
+  min-width = 0
+  text-align = "left"
+  white-space = "nowrap"
+  overflow = "hidden"
+  text-overflow = "ellipsis"
+
+// A row: 36pt tall, as Raycast's (border-box: the padding is inside it), its title left, a soft
+// rounded fill while highlighted or under the pointer.
+style PanelRow
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  justify-content = "flex-start"
+  box-sizing = "border-box"
+  gap = 10
+  min-height = 36
+  padding-top = 4
+  padding-bottom = 4
+  padding-left = 8
+  padding-right = 8
+  border-radius = 8
+  :hover
+    background-color = "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))"
 
 component Magnitor
   // The tab the popover shows: "tasks" (Activity, the first), "storage" or "ports".
@@ -529,6 +753,53 @@ component Magnitor
   derive devTotalText = sizeText(dev.totalBytes - sum(dev.items.filter(i => gone.includes(i.path)).map(i => i.bytes)))
   derive devCount = devItems.length + dev.more
   derive devCardText = dev.error != "" ? dev.error : finding and devItems.length == 0 ? "Looking for build folders and caches…" : devCount == 0 ? "No build folders or caches take space." : `${devTotalText} in ${itemsText(devCount)} you can clean up`
+  // Storage's lists take the keys Activity's does, as Raycast's: the screen's rows in order
+  // (`storeRows`, by key), the one ↑ and ↓ highlighted (`storeSel`), and the one a right-click
+  // or ⌘K opened the Actions panel for (`storeAimed`). On the overview the rows are Developer
+  // Files ("dev") and each folder by id, largest first in its group; in a folder, each item by
+  // its path; in Developer Files each project folder and cache by its path, then each tool's
+  // command (`cmd:go`).
+  state storeSel = ""
+  state storeAimed = ""
+  // A folder's search, and what its items moved to the Trash (gone at once, before the measure
+  // that follows confirms it).
+  state storeQuery = ""
+  state storeGone: string[] = []
+  state storeNotice = ""
+  // The one item Move to Trash waits to be confirmed for, a folder's or Developer Files'.
+  state trashAsk = ""
+  state trashAskName = ""
+  state trashAskBytes = 0
+  state trashAskDev = false
+  state storeTrashBytes = 0
+  mutation storeTrashed as shape Trashed then afterStoreTrash
+  derive sliceRows = groups.map(g => sortBy(usage.slices.filter(s => s.group == g), s => s.bytes, "desc")).flat()
+  derive openedFolder = sliceFolder(opened)
+  // A folder's items under the names they show (the app's, for a cache), looked up by position
+  // once, so the search and the Trash can leave items out.
+  derive namedItems = range(items.length).map(i => match items.at(i) { case some(it) => [Item(it, name=shownName(names, i, it), detail=shownDetail(names, i, it))], case none => [] }).flat()
+  derive storeQ = storeQuery.trim().toLowerCase()
+  derive shownItems = namedItems.filter(it => not storeGone.includes(it.path) and (storeQ == "" or it.name.toLowerCase().includes(storeQ) or it.detail.toLowerCase().includes(storeQ)))
+  derive storeScreen = cleaning ? "dev" : opened != "" ? "file" : "slice"
+  derive storeRows = cleaning ? devProjects.concat(devCaches).map(i => i.path).concat(devCmds.commands.map(c => `cmd:${c.id}`)) : opened != "" ? (listing ? [] : shownItems.map(it => it.path)) : (usage.slices.length == 0 ? [] : ["dev"].concat(sliceRows.map(s => s.id)))
+  derive storeAt = storeRows.indexOf(storeSel)
+  // While searching, the top match is highlighted, as Activity's is.
+  derive storeLit = storeAt != -1 ? storeAt : (opened != "" and storeQ != "" and storeRows.length > 0 ? 0 : -1)
+  // `at(-1)` would be the last row: none highlighted is no key.
+  derive storeLitKey = storeLit == -1 ? "" : (match storeRows.at(storeLit) { case some(k) => k, case none => "" })
+  derive storeKeys = shown and tab == "storage" and top(nav).name == "home"
+  derive storeAimedFlag = storeFlag(storeAimed, devItems, flipped, devCmds.commands)
+  // A Storage row's panel: a folder's (its contents, Finder, its path), the Developer Files
+  // card's, an item's in a folder (the folder's own loose files can't go to the Trash: they
+  // are no one item), a developer file's, and a tool's command's. Linux has no Trash to move to.
+  derive storeItemRows = itemKind == "slice" ? ["item-open", "item-reveal", "item-copy", "item-rescan"] : itemKind == "devcard" ? ["item-open", "item-rescan"] : itemKind == "file" ? (items.filter(it => it.path == storeAimed).length == 0 ? [] : ["item-open", "item-copy"].concat(storeAimed != openedFolder and not tray ? ["item-trash"] : [])) : itemKind == "dev" ? (devItems.filter(i => i.path == storeAimed).length == 0 ? [] : ["item-open", "item-reveal", "item-copy"].concat(tray or pending(trashed) ? [] : ["item-trash"])) : itemKind == "cmd" ? (storeAimedFlag ? ["item-open", "item-copy-command"] : ["item-open"]) : []
+  derive storeAimedName = itemKind == "devcard" ? "Developer Files" : itemKind == "slice" ? usage.slices.filter(s => s.id == storeAimed).map(s => s.name).join("") : itemKind == "file" ? namedItems.filter(it => it.path == storeAimed).map(it => it.name).join("") : itemKind == "dev" ? devItems.filter(i => i.path == storeAimed).map(i => i.name).join("") : devCmds.commands.filter(c => `cmd:${c.id}` == storeAimed).map(c => c.name).join("")
+  // The disk as the overview's bar shows it: these folders, everything else used, and free.
+  derive diskUsed = disk.size > 0 ? (disk.size - disk.freeBytes) / disk.size : 0
+  derive diskMeasured = disk.size > 0 ? min(usage.totalBytes / disk.size, diskUsed) : 0
+  derive diskOther = max(diskUsed - diskMeasured, 0)
+  // Under a tenth of the disk free, its line turns orange.
+  derive diskLow = disk.size > 0 and disk.freeBytes / disk.size < 0.1
   // Ports: read each tick while the tab shows, as Activity is. The server whose details show
   // (by pid and port; -1 for the list), and the one a right-click opened the menu for.
   state portPid = -1
@@ -536,6 +807,8 @@ component Magnitor
   state portEnding = ""
   state portNotice = ""
   state othersShown = false
+  // Whether a server's long command shows whole; a new server starts folded.
+  state commandWhole = false
   state aimedServerPid = -1
   state aimedServerPort = -1
   resource ports = ports(tick) when isMain and tab == "ports" as shape Ports else empty() transient
@@ -578,6 +851,23 @@ component Magnitor
   state aimedName = ""
   state aimedGroup = false
   state aimedMine = false
+  // The footer's two panels, as Raycast's: "app" is the menu from the round button on the left
+  // (under Magnitor's name and version its own commands, then Magnitor Remote's), "item" the
+  // Actions (⌘K) of the highlighted row (a process's or a server's, `itemKind`) over the
+  // footer's right; "" for neither. While it is open ↑ and ↓ move the highlight
+  // (`actionSel`), Return presses the highlighted row, and Escape, ⌘K or a click outside
+  // closes it.
+  state panel = ""
+  state itemKind = "proc"
+  // The fade, as Raycast's, in steps of plain state (`panelStep`, 0 to 3, its opacity
+  // `fadeOpacity`) moved by timers: Exact's animations and transitions advance on the main
+  // window's display link, which never ticks while the menu bar app shows only its popover,
+  // so a transition stayed at its start and an exit animation never ended. The card stays
+  // mounted while it fades out (`panelMounted`), inert, keeping its last panel (`panelKind`).
+  state panelKind = "app"
+  state panelMounted = false
+  state panelStep = 0
+  state actionSel = ""
   // `transient`: a reading is stale by the next tick, so it is never kept in the device's
   // storage for a later launch (which would write it out every few seconds).
   resource tasks = tasks(tick, sort, query, grouped) when isMain and tab == "tasks" as shape Tasks else empty() transient
@@ -650,6 +940,46 @@ component Magnitor
   task updateTimer when isMain and autoUpdate
     every(21600000, recheckUpdate)
   derive updateStatus = not current(update) ? "Checking for updates…" : update.error != "" ? update.error : update.available ? `Magnitor ${update.latest} is available. You have ${update.current}.` : update.current != "" ? `Magnitor ${update.current} is up to date.` : ""
+  derive updateReady = update.available and update.canInstall
+  // The actions panel's rows, top to bottom, by id; those the search leaves, the order ↑ and ↓
+  // walk; and the one highlighted (the first, until ↑ or ↓ chooses another).
+  derive actionsOpen = panel != ""
+  // Reduced Motion cuts the panels' fade.
+  resource motion = exactViewport() as shape MotionPrefs
+  derive stillMotion = motion.prefersReducedMotion
+  derive fadeOpacity = panelStep >= 3 ? 1 : panelStep == 2 ? 0.8 : panelStep == 1 ? 0.5 : 0
+  derive appRows = (updateReady ? ["act-update"] : []).concat(["act-settings", "act-quit"]).concat(shareOn ? [shareCode != "" and shareCodeValid ? "act-copy-code" : "act-pair", "act-control", "act-stop-share"] : ["act-share"])
+  // A process's: Quit and Force Quit only for the person's own (never Magnitor's), as the
+  // inspector allows. A server's, while it still listens.
+  derive procRows = ["item-open"].concat(aimedApp != "" ? ["item-reveal", "item-copy"] : []).concat(aimedMine ? ["item-quit", "item-force"] : [])
+  derive portItemRows = aimedServer.map(s => ["item-open"].concat(s.url != "" ? ["item-browse", "item-copy-url"] : []).concat(s.dir != "" ? ["item-reveal"] : []).concat(["item-copy-command", "item-stop", "item-force"])).flat()
+  // A details page's, in place of its buttons: an app's (its main process or every one, and
+  // Restart, while the person may end it) and one process's (Quit and Force Quit only for the
+  // person's own, never Magnitor's). Ending still asks first, on the page.
+  // What the open confirmation asks about, on the page that shows it: "end" (a process's),
+  // "app" or "port"; Storage's "cmd" (a tool's command), "purge" (Delete Now), "clean"
+  // (Developer Files' chosen items) or "trash" (one item); "" for none. Its question, its red command, and its test ids' prefix.
+  derive confirmKind = tab == "tasks" and inspected != -1 and ending != "" ? "end" : tab == "tasks" and inspected == -1 and inspectedApp != "" and appEnding != "" ? "app" : tab == "ports" and portPid != -1 and portEnding != "" ? "port" : tab == "storage" and cmdAsk != "" ? "cmd" : tab == "storage" and purgeConfirm ? "purge" : tab == "storage" and cleanConfirm ? "clean" : tab == "storage" and trashAsk != "" ? "trash" : ""
+  derive confirmQuestion = confirmKind == "end" ? (ending == "force" ? `Force quit “${info.name}”? It ends at once, and anything unsaved in it is lost.` : `Quit “${info.name}”?`) : confirmKind == "app" ? appEndText(appEnding, appInfo.name, appInfo.count) : confirmKind == "port" ? openedServer.map(s => portEndText(portEnding, s)).join("") : confirmKind == "cmd" ? cmdAsked.map(c => cmdText(c)).join("") : confirmKind == "purge" ? purgeText(trashedPaths.length, trashedBytes) : confirmKind == "clean" ? cleanText(chosen.length, chosenBytes) : confirmKind == "trash" ? trashQuestion(trashAskName, trashAskBytes, trashAskDev) : ""
+  derive confirmLabel = confirmKind == "end" ? (ending == "force" ? "Force Quit" : "Quit") : confirmKind == "app" ? appEndLabel(appEnding) : confirmKind == "cmd" ? "Run" : confirmKind == "purge" ? "Delete" : confirmKind == "clean" or confirmKind == "trash" ? "Move to Trash" : portEnding == "force" ? "Force Stop" : "Stop"
+  derive appDetailRows = ["item-reveal", "item-copy"].concat(appLocked ? [] : ["item-quit", "item-force", "item-restart", "item-quit-all", "item-force-all", "item-force-restart"])
+  derive portDetailRows = openedServer.map(s => (s.url != "" ? ["item-browse", "item-copy-url"] : []).concat(s.dir != "" ? ["item-reveal"] : []).concat(["item-copy-command"]).concat(pending(portStopped) ? [] : ["item-stop", "item-force"])).flat()
+  derive infoDetailRows = (info.path != "" ? ["item-reveal", "item-copy"] : []).concat(info.mine and not info.own and not pending(ended) ? ["item-quit", "item-force"] : [])
+  derive actionRows = panelKind == "app" ? appRows : storeKind(itemKind) ? storeItemRows : itemKind == "port" ? portItemRows : itemKind == "app" ? appDetailRows : itemKind == "info" ? infoDetailRows : itemKind == "portDetail" ? portDetailRows : procRows
+  derive actionShown = actionRows
+  // What a row's title and symbol turn on: an app's row, or a Storage row's `storeFlag`.
+  derive actionFlag = storeKind(itemKind) ? storeAimedFlag : aimedGroup
+  derive actionLit = actionShown.includes(actionSel) ? actionSel : match actionShown.at(0) { case some(id) => id, case none => "" }
+  // The sections with a row, top to bottom, each after a hairline.
+  derive panelSections = ["app", "remote", "primary", "item", "danger"].filter(sec => actionShown.filter(id => actionSection(id) == sec).length > 0)
+  // What the item panel is titled with: the process's name or the server's.
+  derive itemTitle = storeKind(itemKind) ? storeAimedName : itemKind == "port" ? aimedServer.map(s => s.name).join("") : itemKind == "app" ? appInfo.name : itemKind == "info" ? info.name : itemKind == "portDetail" ? openedServer.map(s => s.name).join("") : aimedName
+  // The footer's right: what Return does to the highlighted row ("" with none highlighted), and
+  // whether there is a row for Actions (⌘K) to act on: the highlighted one, else the first.
+  // A details page (an app's, one process's or a server's) has its own Actions, and no primary.
+  derive detailKeys = shown and tab == "tasks" and top(nav).name == "home"
+  derive itemContext = listKeys and tasks.processes.length > 0 ? "proc" : portKeys and portRows.length > 0 ? "port" : storeKeys and storeRows.length > 0 ? "store" : detailKeys and inspected != -1 and infoReady and info.found and infoDetailRows.length > 0 ? "info" : detailKeys and inspected == -1 and inspectedApp != "" and appReady and appInfo.found ? "app" : shown and tab == "ports" and portPid != -1 and openedServer.length > 0 and top(nav).name == "home" ? "portDetail" : ""
+  derive primaryTitle = itemContext == "proc" and highlighted != -1 ? (match tasks.processes.at(highlighted) { case some(p) => actionTitle("item-open", "proc", p.group, "", ""), case none => "" }) : itemContext == "port" and portAt != -1 ? "Show Details" : itemContext == "store" and storeLitKey != "" ? actionTitle("item-open", rowKind(storeLitKey, storeScreen), storeFlag(storeLitKey, devItems, flipped, devCmds.commands), "", "") : ""
   derive updateFooter = updateNote != "" ? updateNote : update.available and not update.canInstall ? "This copy can’t update itself. Download the new version from Magnitor’s GitHub releases." : autoUpdate ? "Magnitor checks GitHub for a new version at launch and every six hours." : "Magnitor checks for a new version only when you ask."
 
   // Recording a shortcut in Settings, and why a press made none.
@@ -692,8 +1022,27 @@ component Magnitor
   // Whether Magnitor has the Accessibility access the phone's trackpad needs, as the main window
   // last read it.
   state sharePointer = true persist
-  // Asked again each minute (`diskPulse`), so a change of network shows a new address.
-  resource sharing = share(shareOn, shareCode, diskPulse, shareControl) when isMain as shape Sharing else empty()
+  // When the code was made (milliseconds since 1970), and whether it still works, as the main
+  // window last read it: a code works once, for ten minutes.
+  state shareCodeAt = 0 persist
+  state shareCodeValid = false persist
+  // The phones allowed (`deviceId`, `deviceName`), and the last one refused, by id.
+  state shareDevices: string[] = [] persist
+  state shareDenied = "" persist
+  // The phone waiting to be allowed, as the main window last read it: its id, name, the digits
+  // it shows, and its line for `shareDevices`.
+  state sharePendingId = "" persist
+  state sharePendingName = "" persist
+  state sharePendingCheck = "" persist
+  state sharePendingLine = "" persist
+  // The phone acting on the Mac now, and when a notification last said so (`performanceNow`).
+  state shareController = "" persist
+  state shareToldAt = -600000
+  // Minutes control may go unused before it turns itself off; 0 for never.
+  state shareControlOff = 30 persist
+  // Asked again each pulse, so a phone asking to pair, or acting, shows within seconds, and a
+  // change of network shows a new address.
+  resource sharing = share(shareOn, shareCode, shareCodeAt, pulse, shareControl, shareDevices, shareDenied) when isMain as shape Sharing else empty()
   mutation codeMade as shape ShareCode then afterCode
   derive watching = isMain and (trayShow != "icon" or alertsOn or widgetOn or shareOn)
   resource unusual = unusual(procPulse, procAt, procCpuLimit, procBusyFor, procGrowLimit) when watching and procWatch as shape Unusual else empty() transient
@@ -715,7 +1064,7 @@ component Magnitor
   // The menu bar item's title and tooltip; with the load shown it is all AppKit draws.
   derive trayLabel = trayShow == "icon" ? "Magnitor" : trayTitle(trayShow, vitals)
   derive alertsNote = not alertsOn ? "Magnitor checks your Mac every few seconds while it runs, and tells you when it crosses a limit." : notifying.state == "denied" ? "Notifications for Magnitor are off. Turn them on in System Settings › Notifications › Magnitor." : `Magnitor tells you when CPU or memory stays over its limit for ${sustainText(sustain)}, or when free disk space drops below its limit.${procWatch ? " It also tells you when one of your apps or processes stays busy, or its memory keeps growing for ten minutes." : ""}${cleanRemind > 0 ? ` Once a month, it reminds you when developer files you can clean up pass ${cleanRemind} GB.` : ""}`
-  derive shareNote = not shareOn ? "Magnitor Remote on your iPhone shows this Mac’s Activity Monitor while both are on the same Wi‑Fi, and can quit your apps there." : shareError != "" ? shareError : `In Magnitor Remote, choose this Mac and enter the code. A new code signs out phones that used the old one.${shareControl ? " With control allowed, the phone can also move the pointer, change the volume, open apps, turn the display off and lock the screen." : ""} The connection isn’t encrypted: use it on a network you trust.`
+  derive shareNote = not shareOn ? "Magnitor Remote on your iPhone shows this Mac’s Activity Monitor while both are on the same Wi‑Fi, and can quit your apps there." : shareError != "" ? shareError : `${shareCode != "" and shareCodeValid ? "In Magnitor Remote, choose this Mac and enter the code. It works once, for ten minutes; then allow the iPhone here." : "Pair an iPhone to make a code for it."}${shareControl ? " With control allowed, a paired iPhone can also move the pointer, change the volume, open apps, turn the display off and lock the screen." : ""} Each iPhone signs its requests with a key of its own, and only devices on your local network are answered. What Activity Monitor shows isn’t encrypted on the way: use it on a network you trust.`
   derive hotkeyFooter = hotkeyNote != "" ? hotkeyNote : recording ? "Press the keys together. Escape cancels." : hotkeyProblem != "" ? hotkeyProblem : hotkey == "" ? "Choose keys that open Magnitor from any app." : `Press ${chordText(hotkey, tray)} in any app to open Magnitor.`
   derive groups = ["cache", "device"].filter(g => usage.slices.filter(s => s.group == g).length > 0)
   derive measuring = not current(usage)
@@ -724,7 +1073,9 @@ component Magnitor
   derive items = contents.id == opened ? contents.items : []
   derive cacheFolders = opened == "caches" ? items.map(it => it.folder) : []
   derive diskText = disk.size > 0 and usage.total != "" ? `These folders use ${percentText(usage.totalBytes / disk.size)} of your disk. ${disk.free} is free.` : ""
-  derive listing = opened != "" and (not current(contents) or contents.id != opened)
+  // A folder's list stays on screen while it is measured again (after Move to Trash): only a
+  // folder not yet listed waits.
+  derive listing = opened != "" and (contents.id != opened or (not current(contents) and contents.items.length == 0))
   derive reading = tasks.count == 0 and tasks.error == ""
   // Shown from the first reading of this process on; a tick's re-reading keeps it on screen.
   derive infoReady = info.pid == inspected
@@ -738,6 +1089,18 @@ component Magnitor
   derive listKeys = shown and tab == "tasks" and inspected == -1 and inspectedApp == "" and top(nav).name == "home"
 
   state openStats = false
+  // One task a step, so each starts afresh when the step before lands.
+  task fadeIn1 when actionsOpen and panelStep == 1
+    after(30, fadeUp)
+  task fadeIn2 when actionsOpen and panelStep == 2
+    after(30, fadeUp)
+  task fadeOut3 when panelMounted and not actionsOpen and panelStep == 3
+    after(30, fadeDown)
+  task fadeOut2 when panelMounted and not actionsOpen and panelStep == 2
+    after(30, fadeDown)
+  task fadeOut1 when panelMounted and not actionsOpen and panelStep <= 1
+    after(30, fadeDown)
+
   task statsOpener when openStats
     after(500, showStats)
 
@@ -750,6 +1113,183 @@ component Magnitor
     nav = go(nav, url)
   action closeSettings
     nav = back(nav)
+  // A panel opens with its first row highlighted; the focus stays where it was, and the
+  // popover's key handler hears ↑ ↓ Return Escape from there. It shows at once, partly faded,
+  // and steps to full; closing makes it inert at once, steps it out and unmounts it.
+  action openPanel(which: string)
+    panel = which
+    panelKind = which
+    panelMounted = true
+    panelStep = stillMotion ? 3 : max(panelStep, 1)
+    actionSel = ""
+  action closeActions
+    panel = ""
+    actionSel = ""
+    if stillMotion
+      panelStep = 0
+      panelMounted = false
+  action fadeUp
+    panelStep = min(panelStep + 1, 3)
+  action fadeDown
+    if panelStep <= 1
+      panelStep = 0
+      panelMounted = false
+    else
+      panelStep = panelStep - 1
+  // The round button: the app menu, or closes whichever panel is open.
+  action toggleMenu
+    if actionsOpen
+      closeActions()
+    else
+      openPanel("app")
+  // Actions (⌘K): the highlighted row's, else the first's; on a details page, its app's or
+  // process's; with nothing to act on (Storage), the app menu.
+  action toggleActions
+    if actionsOpen
+      closeActions()
+    else if itemContext == "proc"
+      match tasks.processes.at(highlighted == -1 ? 0 : highlighted)
+        case some(p)
+          aimedPid = p.pid
+          aimedApp = p.app
+          aimedName = p.name
+          aimedGroup = p.group
+          aimedMine = p.mine
+          selected = p.pid
+          itemKind = "proc"
+          openPanel("item")
+        case none
+          openPanel("app")
+    else if itemContext == "port"
+      match portRows.at(portAt == -1 ? 0 : portAt)
+        case some(s)
+          aimedServerPid = s.pid
+          aimedServerPort = s.port
+          portSelected = portKey(s)
+          itemKind = "port"
+          openPanel("item")
+        case none
+          openPanel("app")
+    else if itemContext == "store"
+      match storeRows.at(storeLit == -1 ? 0 : storeLit)
+        case some(key)
+          aimStore(key)
+        case none
+          openPanel("app")
+    else if itemContext == "app" or itemContext == "info" or itemContext == "portDetail"
+      itemKind = itemContext
+      openPanel("item")
+    else
+      openPanel("app")
+  // The footer's primary command: Return on the highlighted row.
+  action openHighlighted
+    if itemContext == "proc"
+      match tasks.processes.at(highlighted)
+        case some(p)
+          openRow(p.pid, p.app, p.group)
+        case none
+          selected = -1
+    else if itemContext == "port"
+      match portRows.at(portAt)
+        case some(s)
+          openPort(s.pid, s.port)
+        case none
+          portSelected = ""
+    else if itemContext == "store" and storeLitKey != ""
+      storePress(storeLitKey)
+  // A panel's row: its command, then the panel closes, as Raycast's does. Settings… and
+  // Update are links (`closeActions` alone): the Settings window is the host's to open.
+  action runAction(id: string)
+    closeActions()
+    if id == "act-quit"
+      quit()
+    else if id == "act-share"
+      setShareOn(true)
+    else if id == "act-pair"
+      makeShareCode()
+    else if id == "act-copy-code"
+      copyShareCode()
+    else if id == "act-control"
+      toggleShareControl()
+    else if id == "act-stop-share"
+      stopSharing()
+    else if itemKind == "app"
+      if id == "item-reveal"
+        showInFinder(appInfo.app)
+      else if id == "item-copy"
+        copyPath(appInfo.app)
+      else if id == "item-quit"
+        askAppEnd("quit")
+      else if id == "item-force"
+        askAppEnd("force")
+      else if id == "item-restart"
+        askAppEnd("restart")
+      else if id == "item-quit-all"
+        askAppEnd("quitAll")
+      else if id == "item-force-all"
+        askAppEnd("forceAll")
+      else if id == "item-force-restart"
+        askAppEnd("forceRestart")
+    else if itemKind == "info"
+      if id == "item-reveal"
+        showInFinder(info.path)
+      else if id == "item-copy"
+        copyPath(info.path)
+      else if id == "item-quit"
+        askEnd("quit")
+      else if id == "item-force"
+        askEnd("force")
+    else if itemKind == "portDetail"
+      match openedServer.at(0)
+        case some(s)
+          if id == "item-browse"
+            openLink(s.url)
+          else if id == "item-copy-url"
+            copyUrl(s.url)
+          else if id == "item-reveal"
+            showInFinder(s.dir)
+          else if id == "item-copy-command"
+            copyCommand(s.command)
+          else if id == "item-stop"
+            askPortEnd("stop")
+          else if id == "item-force"
+            askPortEnd("force")
+        case none
+          portEnding = ""
+    else if storeKind(itemKind)
+      storeRun(id, storeAimed)
+    else if itemKind == "proc"
+      if id == "item-open"
+        openAimed()
+      else if id == "item-reveal"
+        showInFinder(aimedApp)
+      else if id == "item-copy"
+        copyPath(aimedApp)
+      else if id == "item-quit"
+        endAimed("quit")
+      else if id == "item-force"
+        endAimed("force")
+    else
+      match aimedServer.at(0)
+        case some(s)
+          if id == "item-open"
+            openPort(s.pid, s.port)
+          else if id == "item-browse"
+            openLink(s.url)
+          else if id == "item-copy-url"
+            copyUrl(s.url)
+          else if id == "item-reveal"
+            showInFinder(s.dir)
+          else if id == "item-copy-command"
+            copyCommand(s.command)
+          else if id == "item-stop"
+            stopServer(s.pid, s.port, false)
+          else if id == "item-force"
+            stopServer(s.pid, s.port, true)
+        case none
+          portSelected = ""
+  action toggleShareControl
+    shareControl = not shareControl
   // The shortcut, from any app: the popover, as a click on the menu bar item opens it.
   action hotkeyPressed(id: string, e: GlobalShortcutEvent)
     togglePopover("stats", source="status-item")
@@ -809,10 +1349,40 @@ component Magnitor
     widgetShows = v
   action setShareOn(on: bool)
     shareOn = on
-    if on and shareCode == ""
+    if on and shareDevices.length == 0
       send codeMade = newShareCode()
+    if not on
+      sharePendingId = ""
+      sharePendingName = ""
+      sharePendingCheck = ""
+      sharePendingLine = ""
+      shareController = ""
   action setShareControl(on: bool)
     shareControl = on
+  action setShareControlOff(v: string)
+    shareControlOff = number(v)
+  // Allowed: its line joins the list (replacing any with its id), and it stops waiting.
+  action allowDevice
+    if sharePendingLine != ""
+      shareDevices = shareDevices.filter(d => deviceId(d) != sharePendingId).concat([sharePendingLine])
+    sharePendingId = ""
+    sharePendingName = ""
+    sharePendingCheck = ""
+    sharePendingLine = ""
+  action denyDevice
+    shareDenied = sharePendingId
+    sharePendingId = ""
+    sharePendingName = ""
+    sharePendingCheck = ""
+    sharePendingLine = ""
+  // A removed phone is answered no more; it needs a new code to pair again.
+  action removeDevice(line: string)
+    shareDevices = shareDevices.filter(d => d != line)
+  // The popover's Stop Sharing, while a phone is acting on the Mac.
+  action stopSharing
+    shareOn = false
+    shareControl = false
+    shareController = ""
   action openAccessibility
     openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
   action makeShareCode
@@ -822,6 +1392,8 @@ component Magnitor
       case some(c)
         if c.code != ""
           shareCode = c.code
+          shareCodeAt = clock.epochAtZero + performanceNow()
+          shareCodeValid = true
       case none
         shareCode = shareCode
   action copyShareCode
@@ -932,6 +1504,28 @@ component Magnitor
       shareError = sharing.error
     if sharing.on and sharing.pointer != sharePointer
       sharePointer = sharing.pointer
+    // What the server learned since: a code used up or expired, a phone asking to be allowed, one
+    // acting on the Mac, and control left unused too long.
+    if shareOn and current(sharing) and sharing.on
+      if sharing.codeValid != shareCodeValid
+        shareCodeValid = sharing.codeValid
+      if shareCode != "" and not sharing.codeValid
+        shareCode = ""
+      if sharing.pendingId != sharePendingId
+        if sharing.pendingId != ""
+          showNotification(title=`${sharing.pendingName} wants to pair`, body=`Allow it in Magnitor’s Settings only if it shows ${sharing.pendingCheck}.`, tag="pair")
+        sharePendingId = sharing.pendingId
+        sharePendingName = sharing.pendingName
+        sharePendingCheck = sharing.pendingCheck
+        sharePendingLine = sharing.pendingLine
+      if sharing.controller != shareController
+        if sharing.controller != "" and now - shareToldAt >= 600000
+          showNotification(title=`${sharing.controller} is controlling this Mac`, body="To stop it, choose Stop Sharing in Magnitor, or remove the iPhone in Settings.", tag="control")
+          shareToldAt = now
+        shareController = sharing.controller
+      if shareControl and shareControlOff > 0 and sharing.controlIdle >= shareControlOff * 60
+        shareControl = false
+        showNotification(title="Control from iPhone is off", body=`No one used it for ${minutesText(shareControlOff)}. Turn it on again in Magnitor’s Settings.`, tag="control-off")
     if widgetOn and vitals.pressure != "" and (widgetAt == 0 or now - widgetAt >= 60000 or widgetShown != widgetShows)
       send widgetSaved = saveWidget(widgetShows, round(vitals.cpu), round(vitals.memory), vitals.pressure, disk.free, disk.size > 0 ? disk.freeBytes / disk.size : 0, clock.epochAtZero + now)
       widgetAt = now
@@ -992,9 +1586,53 @@ component Magnitor
       send ended = endProcess(aimedPid, how == "force")
     endNotice = ""
   // The list's keys, from the search field or with nothing focused: ↑ and ↓ move the
-  // highlight, Enter opens the highlighted row, and ⌘K opens its actions menu.
+  // highlight, Enter opens the highlighted row, and ⌘K opens the Actions panel of the
+  // highlighted row (the first, with none), as the footer's Actions does; where no row can be
+  // acted on, ⌘K opens the app menu. While a panel is open its keys are its own, and ⌘Q quits
+  // from anywhere.
   action listKey(k: string, e: KeyboardEvent)
-    if listKeys and not e.isComposing and tasks.processes.length > 0
+    let commandK = (e.metaKey or e.ctrlKey) and not e.altKey and e.code == "KeyK"
+    if e.metaKey and not (e.ctrlKey or e.altKey or e.shiftKey) and e.code == "KeyQ"
+      quit()
+      preventDefault()
+    // While a confirmation is up its keys are its own: Escape cancels, Return confirms.
+    else if confirmKind != ""
+      if k == "Escape"
+        cancelAsked()
+        preventDefault()
+      else if k == "Enter" and not (e.metaKey or e.ctrlKey or e.altKey or e.isComposing)
+        confirmAsked()
+        preventDefault()
+      else if commandK
+        preventDefault()
+    else if actionsOpen
+      if k == "Escape" or commandK
+        closeActions()
+        preventDefault()
+      // Return presses the highlighted row. Settings… and Update are links, a click's or ⌘,'s
+      // to open: only a link opens a window.
+      else if k == "Enter" and not (e.metaKey or e.ctrlKey or e.altKey or e.isComposing) and actionLit != "" and actionLit != "act-settings" and actionLit != "act-update"
+        runAction(actionLit)
+        preventDefault()
+      else if (k == "ArrowDown" or k == "ArrowUp") and not (e.metaKey or e.ctrlKey or e.altKey)
+        let at = actionShown.indexOf(actionLit)
+        let last = actionShown.length - 1
+        let next = k == "ArrowDown" ? (at >= last ? 0 : at + 1) : (at <= 0 ? last : at - 1)
+        match actionShown.at(next)
+          case some(id)
+            actionSel = id
+          case none
+            actionSel = ""
+        preventDefault()
+    else if commandK and shown and top(nav).name == "home"
+      toggleActions()
+      preventDefault()
+    // Return on a list's highlighted row, Activity's, Ports' or Storage's: its primary command.
+    // One call for the three: an action is inlined into each that calls it.
+    else if k == "Enter" and not (e.metaKey or e.ctrlKey or e.altKey or e.shiftKey or e.isComposing) and ((listKeys and highlighted != -1) or (portKeys and portAt != -1) or (storeKeys and storeLitKey != ""))
+      openHighlighted()
+      preventDefault()
+    else if listKeys and not e.isComposing and tasks.processes.length > 0
       let plain = not (e.metaKey or e.ctrlKey or e.altKey)
       let last = tasks.processes.length - 1
       if plain and (k == "ArrowDown" or k == "ArrowUp")
@@ -1002,34 +1640,6 @@ component Magnitor
         let pid = pidAt(tasks.processes, at)
         selected = pid
         scrollIntoView(`proc-row-${pid}`, block="nearest")
-        preventDefault()
-      else if plain and k == "Enter" and highlighted != -1
-        match tasks.processes.at(highlighted)
-          case some(p)
-            if p.group
-              inspectedApp = p.app
-              appEnding = ""
-            else
-              inspected = p.pid
-              ending = ""
-            endNotice = ""
-            selected = p.pid
-          case none
-            selected = -1
-        preventDefault()
-      else if (e.metaKey or e.ctrlKey) and e.code == "KeyK"
-        match tasks.processes.at(highlighted == -1 ? 0 : highlighted)
-          case some(p)
-            aimedPid = p.pid
-            aimedApp = p.app
-            aimedName = p.name
-            aimedGroup = p.group
-            aimedMine = p.mine
-            selected = p.pid
-            showPopover("proc-menu", source=`proc-row-${p.pid}`)
-            focus("menu-open")
-          case none
-            selected = -1
         preventDefault()
     else if portKeys and not e.isComposing and portRows.length > 0
       let plain = not (e.metaKey or e.ctrlKey or e.altKey)
@@ -1043,26 +1653,36 @@ component Magnitor
           case none
             portSelected = ""
         preventDefault()
-      else if plain and k == "Enter" and portAt != -1
-        match portRows.at(portAt)
-          case some(s)
-            portPid = s.pid
-            portNumber = s.port
-            portEnding = ""
-            portNotice = ""
+    // Storage's, as Activity's, with Raycast's chords for a file (`storeChord`); Escape clears a
+    // folder's search, then goes back.
+    else if storeKeys and not e.isComposing
+      let plain = not (e.metaKey or e.ctrlKey or e.altKey)
+      let last = storeRows.length - 1
+      let chord = e.metaKey and not (e.ctrlKey or e.altKey or e.shiftKey) and k == "Enter" ? "item-reveal" : e.metaKey and e.shiftKey and not (e.ctrlKey or e.altKey) and e.code == "KeyC" ? "item-copy" : e.ctrlKey and not (e.metaKey or e.altKey or e.shiftKey) and e.code == "KeyX" ? "item-trash" : ""
+      if plain and (k == "ArrowDown" or k == "ArrowUp") and last >= 0
+        let at = k == "ArrowDown" ? (storeLit == -1 ? 0 : (storeLit < last ? storeLit + 1 : last)) : (storeLit <= 0 ? 0 : storeLit - 1)
+        match storeRows.at(at)
+          case some(key)
+            storeSel = key
+            scrollIntoView(`store-${at}`, block="nearest")
           case none
-            portSelected = ""
+            storeSel = ""
         preventDefault()
-      else if (e.metaKey or e.ctrlKey) and e.code == "KeyK"
-        match portRows.at(portAt == -1 ? 0 : portAt)
-          case some(s)
-            aimedServerPid = s.pid
-            aimedServerPort = s.port
-            portSelected = portKey(s)
-            showPopover("port-menu", source=`port-row-${s.pid}-${s.port}`)
-            focus("port-menu-first")
-          case none
-            portSelected = ""
+      else if chord != "" and storeLitKey != ""
+        storeChord(chord)
+        preventDefault()
+      else if e.metaKey and not (e.ctrlKey or e.altKey or e.shiftKey) and e.code == "KeyR"
+        if not measuring
+          rescan()
+        preventDefault()
+      else if plain and k == "Escape" and (storeQuery != "" or opened != "" or cleaning)
+        if storeQuery != ""
+          storeQuery = ""
+          storeSel = ""
+        else if opened != ""
+          back()
+        else
+          closeCleanup()
         preventDefault()
   action closeApp
     inspectedApp = ""
@@ -1113,12 +1733,136 @@ component Magnitor
     generation = generation + 1
     toolsGeneration = toolsGeneration + 1
     gone = []
+    storeGone = []
     flipped = []
     cleanNotice = ""
+    storeNotice = ""
   action openFolder(id: string)
     opened = id
+    storeSel = ""
+    storeQuery = ""
+    storeNotice = ""
+  // Back to the overview, its highlight on the folder it came from, as Raycast's.
   action back
+    storeSel = opened
     opened = ""
+    storeQuery = ""
+    storeNotice = ""
+  action storeSearch(v: string)
+    storeQuery = v
+    storeSel = ""
+  // A Storage row's Actions panel, from a right-click or ⌘K.
+  action aimStore(key: string)
+    storeAimed = key
+    storeSel = key
+    itemKind = rowKind(key, storeScreen)
+    openPanel("item")
+  // A click on a Storage row, or Return on it: its primary command. A row that leads to
+  // another screen leaves no highlight behind.
+  action storePress(key: string)
+    let kind = rowKind(key, storeScreen)
+    if kind == "file" or kind == "dev" or kind == "cmd"
+      storeSel = key
+    storeRun("item-open", key)
+  // A Storage row's command, by the panel row's id, for the row `key`.
+  action storeRun(id: string, key: string)
+    let kind = rowKind(key, storeScreen)
+    if id == "item-rescan"
+      if not measuring
+        rescan()
+    else if id == "item-copy"
+      copyStorePath(kind == "slice" ? sliceFolder(key) : key)
+    else if id == "item-reveal"
+      showInFinder(kind == "slice" ? sliceFolder(key) : key)
+    else if id == "item-trash"
+      askTrash(key, kind)
+    else if id == "item-copy-command"
+      match devCmds.commands.filter(c => `cmd:${c.id}` == key).at(0)
+        case some(c)
+          copyCmd(c.command)
+        case none
+          cleanNotice = ""
+    else if id == "item-open"
+      if kind == "slice"
+        openFolder(key)
+      else if kind == "devcard"
+        openCleanup()
+      else if kind == "file"
+        showInFinder(key)
+      else if kind == "dev"
+        match devItems.filter(i => i.path == key).at(0)
+          case some(i)
+            choose(i.path, i.suggested, not chosenNow(i, flipped))
+          case none
+            storeSel = ""
+      else
+        match devCmds.commands.filter(c => `cmd:${c.id}` == key).at(0)
+          case some(c)
+            if c.available
+              askCmd(c.id)
+            else
+              copyCmd(c.command)
+          case none
+            storeSel = ""
+  // A chord on the highlighted row, where its panel has the command: ⌘↵ on a folder's item is
+  // its primary, Show in Finder.
+  action storeChord(id: string)
+    let kind = rowKind(storeLitKey, storeScreen)
+    let run = id == "item-reveal" and (kind == "slice" or kind == "dev") ? "item-reveal" : id == "item-reveal" and kind == "file" ? "item-open" : id == "item-copy" and (kind == "slice" or kind == "file" or kind == "dev") ? "item-copy" : id == "item-trash" and not tray and ((kind == "file" and storeLitKey != openedFolder) or (kind == "dev" and not pending(trashed))) ? "item-trash" : ""
+    if run != ""
+      storeRun(run, storeLitKey)
+  action copyStorePath(path: string)
+    copyText(homePath(path))
+    if cleaning
+      cleanNotice = "Copied the path."
+    else
+      storeNotice = "Copied the path."
+  // Move to Trash on one item: asked first, in the confirmation card.
+  action askTrash(key: string, kind: string)
+    cleanConfirm = false
+    purgeConfirm = false
+    cmdAsk = ""
+    cleanNotice = ""
+    storeNotice = ""
+    if kind == "dev"
+      match devItems.filter(i => i.path == key).at(0)
+        case some(i)
+          trashAsk = key
+          trashAskName = devTrashName(i)
+          trashAskBytes = i.bytes
+          trashAskDev = true
+        case none
+          trashAsk = ""
+    else if kind == "file" and key != openedFolder
+      match namedItems.filter(it => it.path == key).at(0)
+        case some(it)
+          trashAsk = key
+          trashAskName = `“${it.name}”`
+          trashAskBytes = it.bytes
+          trashAskDev = false
+        case none
+          trashAsk = ""
+  // A developer file goes as Developer Files' chosen ones do (`afterTrash`); a folder's item
+  // leaves its list, and what it held joins what Delete Now deletes.
+  action confirmTrash
+    if trashAskDev
+      send trashed = trashItems([trashAsk], trashAskBytes, scanFolders)
+    else
+      send storeTrashed = trashItems([trashAsk], trashAskBytes, scanFolders)
+      storeTrashBytes = trashAskBytes
+    trashAsk = ""
+  action afterStoreTrash
+    match storeTrashed
+      case some(r)
+        storeNotice = r.message
+        if r.moved.length > 0
+          trashedPaths = trashedPaths.concat(r.moved)
+          trashedBytes = trashedBytes + storeTrashBytes
+          storeGone = storeGone.concat(r.moved)
+          storeSel = ""
+          generation = generation + 1
+      case none
+        storeNotice = ""
   action showInFinder(path: string)
     send revealed = reveal(path)
   // Developer Files.
@@ -1126,11 +1870,14 @@ component Magnitor
     cleaning = true
     cleanConfirm = false
     cleanNotice = ""
+    storeSel = ""
   action closeCleanup
     cleaning = false
     cleanConfirm = false
     purgeConfirm = false
     cmdAsk = ""
+    trashAsk = ""
+    storeSel = "dev"
   // A checkbox: chosen or not, kept as a flip from the item's suggestion.
   action choose(path: string, suggested: bool, on: bool)
     flipped = on != suggested ? (flipped.includes(path) ? flipped : flipped.concat([path])) : flipped.filter(p => p != path)
@@ -1149,9 +1896,8 @@ component Magnitor
     cleanConfirm = true
     purgeConfirm = false
     cmdAsk = ""
+    trashAsk = ""
     cleanNotice = ""
-  action cancelClean
-    cleanConfirm = false
   action confirmClean
     send trashed = trashItems(chosen.map(i => i.path), chosenBytes, scanFolders)
     cleanConfirm = false
@@ -1165,7 +1911,8 @@ component Magnitor
           trashedPaths = trashedPaths.concat(r.moved)
           trashedBytes = trashedBytes + sum(dev.items.filter(i => r.moved.includes(i.path)).map(i => i.bytes))
           gone = gone.concat(r.moved)
-          flipped = []
+          // The choices for what stays are kept.
+          flipped = flipped.filter(p => not r.moved.includes(p))
           generation = generation + 1
       case none
         cleanNotice = ""
@@ -1174,9 +1921,9 @@ component Magnitor
     purgeConfirm = true
     cleanConfirm = false
     cmdAsk = ""
+    trashAsk = ""
     cleanNotice = ""
-  action cancelPurge
-    purgeConfirm = false
+    storeNotice = ""
   action confirmPurge
     send purged = purgeTrashed(trashedPaths, trashedBytes)
     purgeConfirm = false
@@ -1184,20 +1931,21 @@ component Magnitor
     match purged
       case some(r)
         cleanNotice = r.message
+        storeNotice = r.message
         if r.moved.length > 0
           trashedBytes = r.moved.length >= trashedPaths.length ? 0 : round(trashedBytes * (trashedPaths.length - r.moved.length) / trashedPaths.length)
           trashedPaths = trashedPaths.filter(p => not r.moved.includes(p))
           diskPulse = diskPulse + 1
       case none
         cleanNotice = ""
+        storeNotice = ""
   // A tool's command: asked first, then run in Rust; or copied, when Magnitor can't run it.
   action askCmd(id: string)
     cmdAsk = id
     cleanConfirm = false
     purgeConfirm = false
+    trashAsk = ""
     cleanNotice = ""
-  action cancelCmd
-    cmdAsk = ""
   action confirmCmd
     send cmdRan = runDevCommand(cmdAsk)
     cmdAsk = ""
@@ -1249,6 +1997,9 @@ component Magnitor
     portSelected = `${pid}:${port}`
     portEnding = ""
     portNotice = ""
+    commandWhole = false
+  action toggleCommand
+    commandWhole = not commandWhole
   action closePort
     portPid = -1
     portNumber = -1
@@ -1272,6 +2023,30 @@ component Magnitor
   action confirmPortEnd
     send portStopped = stopPort(portPid, portNumber, portEnding == "force")
     portEnding = ""
+  // The confirmation's red command, its Return; Cancel, a click beside it and Escape cancel.
+  action confirmAsked
+    if confirmKind == "end"
+      confirmEnd()
+    else if confirmKind == "app"
+      confirmAppEnd()
+    else if confirmKind == "port"
+      confirmPortEnd()
+    else if confirmKind == "cmd"
+      confirmCmd()
+    else if confirmKind == "purge"
+      confirmPurge()
+    else if confirmKind == "clean"
+      confirmClean()
+    else if confirmKind == "trash"
+      confirmTrash()
+  action cancelAsked
+    ending = ""
+    appEnding = ""
+    portEnding = ""
+    cmdAsk = ""
+    purgeConfirm = false
+    cleanConfirm = false
+    trashAsk = ""
   action copyUrl(url: string)
     copyText(url)
     portNotice = "Copied the URL."
@@ -1299,7 +2074,21 @@ component Magnitor
             button id="status-item" -exact-menu="status" popovertarget="stats" aria-label=trayLabel testId="status-item"
               if trayShow == "icon"
                 image trayIconSymbol(trayIcon)
-          column id="stats" popover=(tray ? "manual" : "auto") toggle=popover width=360 height=600 visibility=(settingsBelow ? "hidden" : "visible") display="flex" flex-direction="column" testId="stats"
+          // On the Mac it is AppKit's popover, whose glass has no setting of its own: the
+          // colour is laid over it, its alpha how much the list behind still shows.
+          column id="stats" popover=(tray ? "manual" : "auto") toggle=popover width=360 height=600 visibility=(settingsBelow ? "hidden" : "visible") display="flex" flex-direction="column" background-color="light-dark(rgba(255,255,255,0.35), rgba(28,28,32,0.55))" testId="stats"
+            // A phone asking to pair, or acting on the Mac now: said where the person looks first.
+            if shareOn and (sharePendingId != "" or shareController != "")
+              row padding-top=10 padding-left=12 padding-right=12
+                row flex=1 align-items="center" gap=8 padding="8px 10px" border-radius=10 background-color="-exact-secondary-background" role="status" testId="share-banner"
+                  image "symbol:smartphone" color="-exact-system-orange" aria-hidden=true
+                  text (sharePendingId != "" ? `${sharePendingName} wants to pair. Allow it only if it shows ${sharePendingCheck}.` : `${shareController} is controlling this Mac.`) font="-exact-footnote" flex=1 min-width=0 testId="share-banner-text"
+                  if sharePendingId != ""
+                    link href="/settings" target="settings" testId="share-banner-review"
+                      text "Review"
+                  else
+                    button press=stopSharing testId="share-banner-stop"
+                      text "Stop Sharing"
             // The segmented control: the platform's, between two boxes of one width so it stays centred.
             row align-items="center" gap=4 padding-top=12 padding-left=12 padding-right=12 padding-bottom=8
               column width=32
@@ -1359,17 +2148,17 @@ component Magnitor
                           row align-items="baseline" padding-left=4 padding-right=4
                             text "Projects" font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" flex=1
                             text "Rebuilt when you install or build" font="-exact-caption1" color="-exact-tertiary-label"
-                          column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=10 padding-right=6
+                          column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                             for i, n in devProjects key=i.path
-                              DevRow(item=i, on=chosenNow(i, flipped), first=(n == 0), id=`dev-project-${n}`, choose=choose(i.path, i.suggested), reveal=showInFinder(i.path))
+                              DevRow(item=i, on=chosenNow(i, flipped), lit=(storeLitKey == i.path), id=`dev-project-${n}`, rowId=`store-${n}`, choose=choose(i.path, i.suggested), toggle=storePress(i.path), aim=aimStore(i.path))
                       if devCaches.length > 0
                         column gap=6
                           row align-items="baseline" padding-left=4 padding-right=4
                             text "Caches" font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" flex=1
                             text "Your tools fill them again as needed" font="-exact-caption1" color="-exact-tertiary-label"
-                          column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=10 padding-right=6
+                          column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                             for i, n in devCaches key=i.path
-                              DevRow(item=i, on=chosenNow(i, flipped), first=(n == 0), id=`dev-cache-${n}`, choose=choose(i.path, i.suggested), reveal=showInFinder(i.path))
+                              DevRow(item=i, on=chosenNow(i, flipped), lit=(storeLitKey == i.path), id=`dev-cache-${n}`, rowId=`store-${devProjects.length + n}`, choose=choose(i.path, i.suggested), toggle=storePress(i.path), aim=aimStore(i.path))
                       if dev.more > 0
                         text `And ${dev.more} smaller project ${dev.more == 1 ? "folder" : "folders"}, counted in the total.` font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="clean-more"
                     // What the Trash can't take: each freed by its own tool's command.
@@ -1378,46 +2167,22 @@ component Magnitor
                         row align-items="baseline" padding-left=4 padding-right=4
                           text "Tools" font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" flex=1
                           text "Freed by the tool that owns them" font="-exact-caption1" color="-exact-tertiary-label"
-                        column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=10 padding-right=10
+                        column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                           for c, n in devCmds.commands key=c.id
-                            CommandRow(cmd=c, first=(n == 0), id=`dev-cmd-${c.id}`, run=askCmd(c.id), copy=copyCmd(c.command))
-                // The action stays in view under the list, and asks first, in the popover: an
-                // alert would close it.
-                column gap=8 padding-left=12 padding-right=12 padding-top=8 padding-bottom=4 border-top="1px solid -exact-separator"
+                            CommandRow(cmd=c, lit=(storeLitKey == `cmd:${c.id}`), id=`dev-cmd-${c.id}`, rowId=`store-${devProjects.length + devCaches.length + n}`, open=storePress(`cmd:${c.id}`), run=askCmd(c.id), copy=copyCmd(c.command), aim=aimStore(`cmd:${c.id}`))
+                // The action stays in view under the list; it asks first, in the confirmation card.
+                column gap=8 padding-left=12 padding-right=12 padding-top=8 padding-bottom=48 border-top="1px solid -exact-separator"
                   if cleanNotice != ""
                     text cleanNotice font="-exact-footnote" color="-exact-secondary-label" testId="clean-notice"
-                  if cmdAsk != ""
-                    for c in cmdAsked key=c.id
-                      text cmdText(c) font="-exact-footnote" testId="cmd-confirm-text"
-                    row gap=8 justify-content="flex-end"
-                      button press=cancelCmd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="cmd-cancel"
-                        text "Cancel"
-                      button press=confirmCmd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="cmd-confirm"
-                        text "Run" color="white" font-weight=600
-                  else if purgeConfirm
-                    text purgeText(trashedPaths.length, trashedBytes) font="-exact-footnote" testId="purge-confirm-text"
-                    row gap=8 justify-content="flex-end"
-                      button press=cancelPurge padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="purge-cancel"
-                        text "Cancel"
-                      button press=confirmPurge padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="purge-confirm"
-                        text "Delete" color="white" font-weight=600
-                  else if cleanConfirm
-                    text cleanText(chosen.length, chosenBytes) font="-exact-footnote" testId="clean-confirm-text"
-                    row gap=8 justify-content="flex-end"
-                      button press=cancelClean padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="clean-cancel"
-                        text "Cancel"
-                      button press=confirmClean padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="clean-confirm"
-                        text "Move to Trash" color="white" font-weight=600
-                  else
-                    button press=askClean disabled=(chosen.length == 0 or pending(trashed)) padding-top=8 padding-bottom=8 border-radius=8 align-items="center" justify-content="center" background-color=(chosen.length == 0 ? "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" : "-exact-system-blue") testId="clean-go"
-                      text (pending(trashed) ? "Moving to the Trash…" : chosen.length == 0 ? "Choose What to Clean Up" : `Move ${sizeText(chosenBytes)} to the Trash`) font-weight=600 color=(chosen.length == 0 ? "-exact-secondary-label" : "white") testId="clean-go-label"
-                    // Moved items free nothing until the Trash is emptied: these alone, at once.
-                    if trashedPaths.length > 0
-                      button press=askPurge disabled=pending(purged) padding-top=6 padding-bottom=6 border-radius=8 align-items="center" justify-content="center" background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="purge"
-                        text (pending(purged) ? "Deleting…" : `Delete ${sizeText(trashedBytes)} from the Trash Now`) font="-exact-footnote" font-weight=500 testId="purge-label"
+                  button press=askClean disabled=(chosen.length == 0 or pending(trashed)) padding-top=8 padding-bottom=8 border-radius=8 align-items="center" justify-content="center" background-color=(chosen.length == 0 ? "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" : "-exact-system-blue") testId="clean-go"
+                    text (pending(trashed) ? "Moving to the Trash…" : chosen.length == 0 ? "Choose What to Clean Up" : `Move ${sizeText(chosenBytes)} to the Trash`) font-weight=600 color=(chosen.length == 0 ? "-exact-secondary-label" : "white") testId="clean-go-label"
+                  // Moved items free nothing until the Trash is emptied: these alone, at once.
+                  if trashedPaths.length > 0
+                    button press=askPurge disabled=pending(purged) padding-top=6 padding-bottom=6 border-radius=8 align-items="center" justify-content="center" background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="purge"
+                      text (pending(purged) ? "Deleting…" : `Delete ${sizeText(trashedBytes)} from the Trash Now`) font="-exact-footnote" font-weight=500 testId="purge-label"
               else if opened == ""
-                scroll id="content" flex=1 min-height=0 scrollbar-width="none"
-                  column gap=14 padding-left=12 padding-right=12 padding-bottom=8
+                scroll id="content" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=14 padding-left=12 padding-right=12 padding-bottom=52
                     if usage.error != ""
                       text usage.error color="-exact-secondary-label" text-align="center" padding-top=40 testId="error"
                     else if usage.total == "" and measuring
@@ -1440,10 +2205,28 @@ component Magnitor
                           column position="absolute" inset=0 align-items="center" justify-content="center"
                             text usage.total font="-exact-title2" font-weight=700 font-variant-numeric="tabular-nums" testId="total"
                         if diskText != ""
-                          text diskText font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="disk"
-                          progress value=(usage.totalBytes / disk.size) aria-label="Share of the disk" width=200
-                      // Developer Files: the build folders and caches a developer can clear.
-                      button press=openCleanup aria-label=`Developer Files: ${devCardText}` display="flex" flex-direction="row" gap=10 align-items="center" padding=10 border-radius=12 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" testId="dev-card"
+                          text diskText font="-exact-footnote" color=(diskLow ? "-exact-system-orange" : "-exact-secondary-label") text-align="center" testId="disk"
+                          // The whole disk: these folders, everything else used, and what is free.
+                          row width="13rem" height=6 border-radius=3 overflow="hidden" background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" role="meter" aria-label="Disk used" aria-valuenow=round(diskUsed * 100) aria-valuemin=0 aria-valuemax=100 testId="disk-bar"
+                            column width=`${diskMeasured * 100}%` height=6 background-color="-exact-system-blue"
+                            column width=`${diskOther * 100}%` height=6 background-color="light-dark(rgba(0,0,0,0.3), rgba(255,255,255,0.35))"
+                          row gap=12 justify-content="center" aria-hidden=true
+                            row gap=4 align-items="center"
+                              column width=7 height=7 border-radius=4 background-color="-exact-system-blue"
+                              text "These folders" font="-exact-caption2" color="-exact-secondary-label"
+                            row gap=4 align-items="center"
+                              column width=7 height=7 border-radius=4 background-color="light-dark(rgba(0,0,0,0.3), rgba(255,255,255,0.35))"
+                              text "Other" font="-exact-caption2" color="-exact-secondary-label"
+                            row gap=4 align-items="center"
+                              column width=7 height=7 border-radius=4 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))"
+                              text "Free" font="-exact-caption2" color="-exact-secondary-label"
+                      if storeNotice != ""
+                        text storeNotice font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="store-notice"
+                      if trashedPaths.length > 0
+                        TrashNote(count=trashedPaths.length, bytes=trashedBytes, busy=pending(purged), purge=askPurge)
+                      // Developer Files: the build folders and caches a developer can clear. The
+                      // overview's first row (`store-0`).
+                      button id="store-0" press=storePress("dev") contextmenu=aimStore("dev") aria-label=`Developer Files: ${devCardText}` display="flex" flex-direction="row" gap=10 align-items="center" padding=10 border-radius=12 background-color=(storeLitKey == "dev" ? "light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.13))" : "light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))") testId="dev-card"
                         column width=32 height=32 border-radius=8 background-color="-exact-system-blue" align-items="center" justify-content="center" flex-shrink=0 aria-hidden=true
                           image "symbol:sf/hammer.fill" font="-exact-subheadline" color="white"
                         column flex=1 min-width=0 gap=1 text-align="left"
@@ -1452,51 +2235,68 @@ component Magnitor
                         if finding
                           progress aria-label="Finding developer files"
                         image "symbol:forward-chevron" color="-exact-tertiary-label" aria-hidden=true
+                      // Each group's folders, largest first: a folder's row opens what is in it.
                       for g in groups key=g
                         column gap=6
                           text groupTitle(g) font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" padding-left=4
-                          column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=12 padding-right=12
-                            column
-                              for s, i in usage.slices.filter(x => x.group == g) key=s.id
-                                // The folder's row opens what is in it.
-                                button press=openFolder(s.id) aria-label=`${s.name}, ${s.size}, ${s.percent}` display="flex" flex-direction="row" gap=10 align-items="center" padding-top=10 padding-bottom=10 border-top=(i == 0 ? "none" : "1px solid -exact-separator") testId=`slice-${s.id}`
-                                  column width=12 height=12 border-radius=6 background-color=sliceColor(s.id) aria-hidden=true
-                                  text s.name testId=`name-${s.id}`
-                                  text s.percent color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`percent-${s.id}`
-                                  column flex=1
-                                  text s.size color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`size-${s.id}`
-                                  image "symbol:forward-chevron" color="-exact-tertiary-label" aria-hidden=true
+                          column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
+                            for s in sliceRows.filter(x => x.group == g) key=s.id
+                              button id=`store-${storeRows.indexOf(s.id)}` press=storePress(s.id) contextmenu=aimStore(s.id) aria-label=`${s.name}, ${s.size}, ${s.percent}` class=(storeLitKey == s.id ? ListRowLit : ListRow) testId=`slice-${s.id}`
+                                column width=24 height=24 border-radius=6 background-color=sliceColor(s.id) align-items="center" justify-content="center" flex-shrink=0 aria-hidden=true
+                                  image sliceSymbol(s.id) font="-exact-caption1" color="white"
+                                column flex=1 min-width=0 gap=3 text-align="left"
+                                  text s.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`name-${s.id}`
+                                  // Its share of these folders, as a bar in its colour.
+                                  row gap=6 align-items="center"
+                                    column width="3rem" height=4 border-radius=2 overflow="hidden" background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" aria-hidden=true
+                                      column width=`${usage.totalBytes > 0 ? s.bytes / usage.totalBytes * 100 : 0}%` height=4 background-color=sliceColor(s.id)
+                                    text s.percent font="-exact-caption1" color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`percent-${s.id}`
+                                text s.size color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`size-${s.id}`
+                                image "symbol:forward-chevron" font="-exact-footnote" color="-exact-tertiary-label" aria-hidden=true
               else
-                // One folder's contents, largest first.
+                // One folder's contents, largest first, searched when there are many.
                 row align-items="center" gap=6 padding-top=10 padding-left=8 padding-right=16 padding-bottom=6
                   button press=back aria-label="Back" padding=6 border-radius=6 testId="back"
                     image "symbol:back"
                   text openedName role="heading" aria-level=1 font="-exact-headline" flex=1 testId="folder-name"
                   if not listing
-                    text contents.total color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId="folder-total"
-                scroll id="folder" flex=1 min-height=0 scrollbar-width="none"
-                  column padding-left=12 padding-right=12 padding-bottom=12
+                    if not current(contents)
+                      progress aria-label="Measuring again" testId="folder-remeasuring"
+                    else
+                      text contents.total color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId="folder-total"
+                if not listing and items.length > 6
+                  row padding-left=12 padding-right=12 padding-bottom=8
+                    input type="search" value=storeQuery input=storeSearch placeholder=`Search ${openedName}` aria-label=`Search ${openedName}` aria-controls="folder-rows" flex=1 min-width=0 testId="store-search"
+                scroll id="folder" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=10 padding-left=12 padding-right=12 padding-bottom=56
+                    if storeNotice != ""
+                      text storeNotice font="-exact-footnote" color="-exact-secondary-label" text-align="center" testId="store-notice"
+                    if trashedPaths.length > 0
+                      TrashNote(count=trashedPaths.length, bytes=trashedBytes, busy=pending(purged), purge=askPurge)
                     if listing
                       column align-items="center" gap=12 padding-top=80 padding-bottom=80
                         progress aria-label="Listing"
                         text `Listing ${openedName}…` color="-exact-secondary-label" testId="listing"
                     else if contents.error != ""
                       text contents.error color="-exact-secondary-label" text-align="center" padding-top=40 testId="folder-error"
-                    else if items.length == 0
+                    else if shownItems.length == 0 and storeQ != ""
+                      text `Nothing in ${openedName} matches “${storeQuery.trim()}”.` color="-exact-secondary-label" text-align="center" padding-top=40 testId="folder-no-match"
+                    else if shownItems.length == 0
                       text "Nothing in this folder." color="-exact-secondary-label" text-align="center" padding-top=40 testId="folder-empty"
                     else
-                      column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=12 padding-right=6
-                        for it, i in items key=it.path
-                          row gap=8 align-items="center" padding-top=8 padding-bottom=8 border-top=(i == 0 ? "none" : "1px solid -exact-separator") testId=`item-${i}`
-                            column flex=1 min-width=0 gap=1
-                              text shownName(names, i, it) text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`item-name-${i}`
-                              if shownDetail(names, i, it) != ""
-                                text shownDetail(names, i, it) font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`item-detail-${i}`
-                            column align-items="flex-end" gap=1
-                              text it.size font-variant-numeric="tabular-nums" testId=`item-size-${i}`
-                              text it.percent font="-exact-caption1" color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`item-percent-${i}`
-                            button press=showInFinder(it.path) aria-label=`Show ${it.name} in Finder` padding=6 border-radius=6 color="-exact-secondary-label" testId=`item-reveal-${i}`
-                              image "symbol:search"
+                      // An item's row shows it in Finder; its Actions (⌘K, a right-click) also copy
+                      // its path and move it to the Trash. The folder's own loose files are one row.
+                      column id="folder-rows" gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
+                        for it, i in shownItems key=it.path
+                          button id=`store-${i}` press=storePress(it.path) contextmenu=aimStore(it.path) aria-label=`${it.name}, ${it.size}, ${it.percent}` class=(storeLit == i ? ListRowLit : ListRow) testId=`item-${i}`
+                            image (it.path == openedFolder ? "symbol:document" : "symbol:sf/folder.fill") font="-exact-body" color=(it.path == openedFolder ? "-exact-tertiary-label" : sliceColor(opened)) width="1.5rem" text-align="center" flex-shrink=0 aria-hidden=true
+                            column flex=1 min-width=0 gap=1 text-align="left"
+                              text it.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`item-name-${i}`
+                              if it.detail != ""
+                                text it.detail font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`item-detail-${i}`
+                            column align-items="flex-end" gap=1 flex-shrink=0
+                              text it.size color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`item-size-${i}`
+                              text it.percent font="-exact-caption1" color="-exact-tertiary-label" font-variant-numeric="tabular-nums" testId=`item-percent-${i}`
             column role="region" id="panel-tasks" aria-label="Activity Monitor" flex=1 min-height=0 display=(tab == "tasks" ? "flex" : "none") flex-direction="column" testId="tasks"
               if inspected == -1 and inspectedApp == ""
                 column gap=10 padding-left=12 padding-right=12 padding-bottom=8
@@ -1556,8 +2356,8 @@ component Magnitor
                           text sortLabel(key) class=(sort == key ? LabelOn : Label)
                   if endNotice != ""
                     text endNotice font="-exact-footnote" color="-exact-secondary-label" testId="end-notice"
-                scroll id="processes" flex=1 min-height=0 scrollbar-width="none"
-                  column padding-left=12 padding-right=12 padding-bottom=8 gap=6
+                scroll id="processes" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column padding-left=12 padding-right=12 padding-bottom=52 gap=6
                     if tasks.error != ""
                       text tasks.error color="-exact-secondary-label" text-align="center" padding-top=40 testId="tasks-error"
                     else if reading
@@ -1567,9 +2367,9 @@ component Magnitor
                     else if tasks.processes.length == 0
                       text `No process matches “${query.trim()}”.` color="-exact-secondary-label" text-align="center" padding-top=40 testId="no-match"
                     else
-                      column id="process-rows" background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=12 padding-right=12
+                      column id="process-rows" gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                         // The columns, the sorted one in bold, as Activity Monitor marks it.
-                        row gap=8 padding-top=8 padding-bottom=6
+                        row gap=8 padding-top=4 padding-bottom=4 padding-left=8 padding-right=8
                           // The first column's heading switches it: each app's processes as one
                           // row ("Apps"), or every process on its own ("Processes").
                           row flex=1 align-items="center"
@@ -1580,17 +2380,18 @@ component Magnitor
                           text "Memory" font="-exact-caption1" color="-exact-secondary-label" font-weight=(sort == "memory" ? 700 : 400) width="5rem" text-align="right" aria-hidden=true
                         for p, i in tasks.processes key=p.pid
                           // A row opens the process's inspector; a right-click its actions menu.
-                          // The highlighted one (↑ ↓) is shaded, reaching a little past the text.
-                          button id=`proc-row-${p.pid}` press=openRow(p.pid, p.app, p.group) contextmenu=aim(p.pid, p.app, p.name, p.group, p.mine) contextPopover="proc-menu" aria-label=rowLabel(p) display="flex" flex-direction="row" gap=8 align-items="center" padding-top=6 padding-bottom=6 margin-left=-6 margin-right=-6 padding-left=6 padding-right=6 border-radius=6 background-color=(i == highlighted ? "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.1))" : "transparent") border-top="1px solid -exact-separator" testId=`proc-${i}`
+                          // Its name, and under it, dimmer, its process number and user (an app's
+                          // count of processes).
+                          button id=`proc-row-${p.pid}` press=openRow(p.pid, p.app, p.group) contextmenu=aim(p.pid, p.app, p.name, p.group, p.mine) contextPopover="proc-menu" aria-label=rowLabel(p) class=(i == highlighted ? ListRowLit : ListRow) testId=`proc-${i}`
                             ProcIcon(app=p.app, icon=iconAt(procIcons, i), id=`proc-icon-${i}`)
                             column flex=1 min-width=0 gap=1 text-align="left"
-                              text p.name text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`proc-name-${i}`
-                              text p.detail font="-exact-caption1" color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`proc-detail-${i}`
-                            text p.cpu font-variant-numeric="tabular-nums" width="3.5rem" text-align="right" testId=`proc-cpu-${i}`
-                            text p.memory font-variant-numeric="tabular-nums" width="5rem" text-align="right" testId=`proc-memory-${i}`
+                              text p.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`proc-name-${i}`
+                              text p.detail font="-exact-caption1" color="-exact-secondary-label" font-variant-numeric="tabular-nums" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`proc-detail-${i}`
+                            text p.cpu color="-exact-secondary-label" font-variant-numeric="tabular-nums" width="3.5rem" text-align="right" testId=`proc-cpu-${i}`
+                            text p.memory color="-exact-secondary-label" font-variant-numeric="tabular-nums" width="5rem" text-align="right" testId=`proc-memory-${i}`
                         // While searching: every match added up.
                         if tasks.matchCpu != ""
-                          row gap=8 align-items="center" padding-top=8 padding-bottom=8 border-top="1px solid -exact-separator" testId="match-total"
+                          row gap=8 align-items="center" padding-top=8 padding-bottom=8 padding-left=8 padding-right=8 margin-top=4 border-top="1px solid -exact-separator" testId="match-total"
                             text `Total · ${processes(tasks.matchCount)}` font-weight=600 flex=1 testId="match-count"
                             text tasks.matchCpu font-weight=600 font-variant-numeric="tabular-nums" width="3.5rem" text-align="right" testId="match-cpu"
                             text tasks.matchMemory font-weight=600 font-variant-numeric="tabular-nums" width="5rem" text-align="right" testId="match-memory"
@@ -1616,8 +2417,8 @@ component Magnitor
                   button press=closeApp aria-label="Back" padding=6 border-radius=6 testId="app-back"
                     image "symbol:back"
                   text (appReady ? appInfo.name : "") role="heading" aria-level=1 font="-exact-headline" flex=1 min-width=0 testId="app-name"
-                scroll id="app" flex=1 min-height=0 scrollbar-width="none"
-                  column gap=10 padding-left=12 padding-right=12 padding-bottom=12
+                scroll id="app" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=10 padding-left=12 padding-right=12 padding-bottom=56
                     if not appReady
                       column align-items="center" gap=12 padding-top=80 padding-bottom=80
                         progress aria-label="Reading the app"
@@ -1632,42 +2433,12 @@ component Magnitor
                         Field(label="Memory", value=appInfo.memory, first=false, id="app-memory")
                         Field(label="Main Process ID", value=`${appInfo.main}`, first=false, id="app-main")
                       text appInfo.app font="-exact-caption1" color="-exact-secondary-label" padding-left=4 padding-right=4 testId="app-path"
-                      row gap=8
-                        button press=showInFinder(appInfo.app) class=Action testId="app-reveal"
-                          text "Show in Finder"
-                        button press=copyPath(appInfo.app) class=Action testId="app-copy"
-                          text "Copy Path"
                       if endNotice != ""
                         text endNotice font="-exact-footnote" color="-exact-secondary-label" testId="app-notice"
-                      // Confirmed here, in the popover: an alert would close it.
-                      if appEnding != ""
-                        text appEndText(appEnding, appInfo.name, appInfo.count) font="-exact-footnote" testId="app-confirm-text"
-                        row gap=8 justify-content="flex-end"
-                          button press=cancelAppEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="app-cancel"
-                            text "Cancel"
-                          button press=confirmAppEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="app-confirm"
-                            text appEndLabel(appEnding) color="white" font-weight=600
-                      else
-                        // The main process (its helpers end with it), or every process; Restart
-                        // opens the app again once it has gone.
-                        row gap=8
-                          button press=askAppEnd("quit") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-quit"
-                            text "Quit"
-                          button press=askAppEnd("force") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-force"
-                            text "Force Quit"
-                          button press=askAppEnd("restart") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-restart"
-                            text "Restart"
-                        row gap=8
-                          button press=askAppEnd("quitAll") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-quit-all"
-                            text "Quit All"
-                          button press=askAppEnd("forceAll") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-force-all"
-                            text "Force Quit All"
-                          button press=askAppEnd("forceRestart") disabled=appLocked class=Action opacity=(appLocked ? 0.5 : 1) testId="app-force-restart"
-                            text "Force Restart"
-                        if appInfo.own
-                          text "This is Magnitor. To quit it, use Quit Magnitor." font="-exact-footnote" color="-exact-secondary-label" testId="app-why"
-                        else if not appInfo.mine
-                          text `Some of ${appInfo.name}’s processes belong to another user. You can quit only your own.` font="-exact-footnote" color="-exact-secondary-label" testId="app-why"
+                      if appInfo.own
+                        text "This is Magnitor. To quit it, use Quit Magnitor." font="-exact-footnote" color="-exact-secondary-label" testId="app-why"
+                      else if not appInfo.mine
+                        text `Some of ${appInfo.name}’s processes belong to another user. You can quit only your own.` font="-exact-footnote" color="-exact-secondary-label" testId="app-why"
                       text "Processes" font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" padding-left=4
                       column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=12 padding-right=12
                         for p, i in appInfo.processes key=p.pid
@@ -1686,8 +2457,8 @@ component Magnitor
                   button press=closeProcess aria-label="Back" padding=6 border-radius=6 testId="proc-back"
                     image "symbol:back"
                   text (infoReady ? info.name : "") role="heading" aria-level=1 font="-exact-headline" flex=1 min-width=0 testId="info-name"
-                scroll id="process" flex=1 min-height=0 scrollbar-width="none"
-                  column gap=10 padding-left=12 padding-right=12 padding-bottom=12
+                scroll id="process" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=10 padding-left=12 padding-right=12 padding-bottom=56
                     if not infoReady
                       column align-items="center" gap=12 padding-top=80 padding-bottom=80
                         progress aria-label="Reading the process"
@@ -1707,35 +2478,16 @@ component Magnitor
                           Field(label="Running For", value=info.running, first=false, id="info-running")
                       if info.path != ""
                         text info.path font="-exact-caption1" color="-exact-secondary-label" padding-left=4 padding-right=4 testId="info-path"
-                        row gap=8
-                          button press=showInFinder(info.path) class=Action testId="info-reveal"
-                            text "Show in Finder"
-                          button press=copyPath(info.path) class=Action testId="info-copy"
-                            text "Copy Path"
                       if endNotice != ""
                         text endNotice font="-exact-footnote" color="-exact-secondary-label" testId="info-notice"
-                      // Confirmed here, in the popover: an alert would close it.
-                      if ending != ""
-                        text (ending == "force" ? `Force quit “${info.name}”? It ends at once, and anything unsaved in it is lost.` : `Quit “${info.name}”?`) font="-exact-footnote" testId="end-confirm-text"
-                        row gap=8 justify-content="flex-end"
-                          button press=cancelEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="end-cancel"
-                            text "Cancel"
-                          button press=confirmEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="end-confirm"
-                            text (ending == "force" ? "Force Quit" : "Quit") color="white" font-weight=600
-                      else
-                        row gap=8
-                          button press=askEnd("quit") disabled=(not info.mine or info.own or pending(ended)) flex=1 padding-top=7 padding-bottom=7 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" align-items="center" justify-content="center" opacity=(info.mine and not info.own ? 1 : 0.5) testId="end-quit"
-                            text "Quit"
-                          button press=askEnd("force") disabled=(not info.mine or info.own or pending(ended)) flex=1 padding-top=7 padding-bottom=7 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" align-items="center" justify-content="center" opacity=(info.mine and not info.own ? 1 : 0.5) testId="end-force"
-                            text "Force Quit"
-                        if info.own
-                          text "This is Magnitor. To quit it, use Quit Magnitor." font="-exact-footnote" color="-exact-secondary-label" testId="end-why"
-                        else if not info.mine
-                          text `${info.name} belongs to ${info.user}. You can quit only your own processes.` font="-exact-footnote" color="-exact-secondary-label" testId="end-why"
+                      if info.own
+                        text "This is Magnitor. To quit it, use Quit Magnitor." font="-exact-footnote" color="-exact-secondary-label" testId="end-why"
+                      else if not info.mine
+                        text `${info.name} belongs to ${info.user}. You can quit only your own processes.` font="-exact-footnote" color="-exact-secondary-label" testId="end-why"
             column role="region" id="panel-ports" aria-label="Ports" flex=1 min-height=0 display=(tab == "ports" ? "flex" : "none") flex-direction="column" testId="ports"
               if portPid == -1
-                scroll id="ports-list" flex=1 min-height=0 scrollbar-width="none"
-                  column gap=10 padding-left=12 padding-right=12 padding-bottom=8
+                scroll id="ports-list" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=10 padding-left=12 padding-right=12 padding-bottom=52
                     if portNotice != ""
                       text portNotice font="-exact-footnote" color="-exact-secondary-label" testId="port-notice"
                     if ports.error != ""
@@ -1753,7 +2505,7 @@ component Magnitor
                       else
                         column gap=6
                           text "Development" font="-exact-subheadline" font-weight=600 color="-exact-secondary-label" padding-left=4
-                          column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=10 padding-right=6
+                          column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                             for s, i in devServers key=`${s.pid}:${s.port}`
                               PortRow(server=s, first=(i == 0), lit=(portKey(s) == portSelected), id=`port-${i}`, open=openPort(s.pid, s.port), aim=aimPort(s.pid, s.port), browse=openLink(s.url), stop=stopServer(s.pid, s.port, false))
                       if otherServers.length > 0
@@ -1764,7 +2516,7 @@ component Magnitor
                             column flex=1
                             image (othersShown ? "symbol:sf/chevron.down" : "symbol:forward-chevron") font="-exact-caption1" color="-exact-tertiary-label" aria-hidden=true
                           if othersShown
-                            column background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding-left=10 padding-right=6
+                            column gap=1 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" border-radius=12 padding=4
                               for s, i in otherServers key=`${s.pid}:${s.port}`
                                 PortRow(server=s, first=(i == 0), lit=(portKey(s) == portSelected), id=`other-${i}`, open=openPort(s.pid, s.port), aim=aimPort(s.pid, s.port), browse=openLink(s.url), stop=stopServer(s.pid, s.port, false))
                       text (tray ? "Lists the ports your own processes opened. The system’s services and Docker’s published ports are root’s, so they aren’t listed." : "Lists the ports your own processes opened. macOS’s own services need an administrator to see.") font="-exact-caption1" color="-exact-tertiary-label" text-align="center" padding-top=4 testId="ports-note"
@@ -1794,8 +2546,8 @@ component Magnitor
                   button press=closePort aria-label="Back" padding=6 border-radius=6 testId="port-back"
                     image "symbol:back"
                   text openedServer.map(s => s.name).join("") role="heading" aria-level=1 font="-exact-headline" flex=1 min-width=0 testId="port-title"
-                scroll id="port" flex=1 min-height=0 scrollbar-width="none"
-                  column gap=10 padding-left=12 padding-right=12 padding-bottom=12
+                scroll id="port" flex=1 min-height=0 scrollbar-width="none" mask-image="linear-gradient(to top, transparent 0, rgba(0,0,0,0.3) 16px, black 60px)"
+                  column gap=10 padding-left=12 padding-right=12 padding-bottom=56
                     if openedServer.length == 0
                       text "This server has stopped." color="-exact-secondary-label" text-align="center" padding-top=40 testId="port-gone"
                       if portNotice != ""
@@ -1817,46 +2569,88 @@ component Magnitor
                           Field(label="Running For", value=s.running, first=false, id="port-running")
                         if s.folder != ""
                           Field(label="Folder", value=s.folder, first=false, id="port-folder")
-                      text s.command font="-exact-caption1" color="-exact-secondary-label" padding-left=4 padding-right=4 testId="port-command"
-                      if s.url != ""
-                        row gap=8
-                          button press=openLink(s.url) class=Action testId="port-open"
-                            text "Open in Browser"
-                          button press=copyUrl(s.url) class=Action testId="port-copy-url"
-                            text "Copy URL"
-                      row gap=8
-                        if s.dir != ""
-                          button press=showInFinder(s.dir) class=Action testId="port-reveal"
-                            text "Show in Finder"
-                        button press=copyCommand(s.command) class=Action testId="port-copy-command"
-                          text "Copy Command"
+                      column gap=2 min-width=0
+                        text s.command font="-exact-caption1" color="-exact-secondary-label" overflow-wrap="break-word" line-clamp=(longCommand(s.command) and not commandWhole ? 3 : 0) padding-left=4 padding-right=4 testId="port-command"
+                        if longCommand(s.command)
+                          button press=toggleCommand appearance="none" aria-expanded=commandWhole align-self="flex-start" padding-left=4 padding-right=4 padding-top=2 padding-bottom=2 testId="port-command-more"
+                            text (commandWhole ? "Show Less" : "Show More") font="-exact-caption1" font-weight=500 color="-exact-system-blue"
                       if portNotice != ""
                         text portNotice font="-exact-footnote" color="-exact-secondary-label" testId="port-detail-notice"
-                      // Confirmed here, in the popover: an alert would close it.
-                      if portEnding != ""
-                        text portEndText(portEnding, s) font="-exact-footnote" testId="port-confirm-text"
-                        row gap=8 justify-content="flex-end"
-                          button press=cancelPortEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="port-cancel"
-                            text "Cancel"
-                          button press=confirmPortEnd padding-top=7 padding-bottom=7 padding-left=12 padding-right=12 border-radius=8 background-color="-exact-system-red" testId="port-confirm"
-                            text (portEnding == "force" ? "Force Stop" : "Stop") color="white" font-weight=600
-                      else
-                        row gap=8
-                          button press=askPortEnd("stop") disabled=pending(portStopped) class=Action testId="port-stop"
-                            text "Stop"
-                          button press=askPortEnd("force") disabled=pending(portStopped) class=Action testId="port-force"
-                            text "Force Stop"
-            // Settings (⌘,: the Mac's Settings window) and Quit.
-            row padding-left=8 padding-right=12 padding-top=4 padding-bottom=10 align-items="center"
-              link href="/settings" target="settings" aria-keyshortcuts="Meta+," aria-label="Settings" padding=4 border-radius=6 color="-exact-secondary-label" testId="open-settings"
-                image "symbol:settings"
-              column flex=1 align-items="center"
+            // The footer, as Raycast's: on the left a round glass button, Magnitor's mark, which
+            // opens the app menu (Settings, Quit, Magnitor Remote), and what Magnitor has to say;
+            // on the right, while a row can be acted on, one glass pill of what Return does to
+            // the highlighted row and Actions (⌘K), that row's panel. Settings keeps its chord
+            // (⌘,) on a link that stays on screen, drawn as nothing: the menu shows it. It floats
+            // over the list's foot, as Raycast's: each list fades out under it (`mask-image`) and
+            // leaves room to scroll its last row clear; only its controls take a click.
+            row gap=8 padding-left=8 padding-right=8 padding-top=4 padding-bottom=8 align-items="center" position="absolute" left=0 right=0 bottom=0 pointer-events="none" testId="footer"
+              link href="/settings" target="settings" aria-keyshortcuts="Meta+," aria-label="Settings" tabindex=-1 position="absolute" width=1 height=1 opacity=0 overflow="hidden" testId="open-settings"
+                text ""
+              button press=toggleMenu aria-label="Magnitor" aria-expanded=(panel == "app") aria-controls="actions" class=FooterRound pointer-events="auto" testId="open-menu"
+                image trayIconSymbol(trayIcon) font="-exact-footnote" color="-exact-label"
+              row flex=1 min-width=0 gap=6 align-items="center"
                 // A new version that this copy can install: Settings has Install and Relaunch.
-                if update.available and update.canInstall
-                  link href="/settings" target="settings" padding=4 testId="update-available"
+                if updateReady
+                  link href="/settings" target="settings" pointer-events="auto" testId="update-available"
                     text `Update to ${update.latest}` font="-exact-footnote" font-weight=600 color="-exact-system-blue"
-              button press=quit aria-keyshortcuts="Meta+Q" padding=4 testId="quit"
-                text "Quit Magnitor" font="-exact-footnote" color="-exact-secondary-label"
+                else if shareOn and shareCode != "" and shareCodeValid
+                  text `Pairing code ${shareCode}` font="-exact-footnote" color="-exact-secondary-label" font-variant-numeric="tabular-nums" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="footer-status"
+                else if shareOn
+                  text (shareController != "" ? `${shareController} is in control` : "Sharing with iPhone") font="-exact-footnote" color=(shareController != "" ? "-exact-system-orange" : "-exact-secondary-label") white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="footer-status"
+                else
+                  text "" testId="footer-status"
+              if itemContext != ""
+                row class=FooterPill pointer-events="auto" testId="footer-pill"
+                  if primaryTitle != ""
+                    button press=openHighlighted class=FooterCommand testId="footer-primary"
+                      text primaryTitle font="-exact-footnote" font-weight=600 color="-exact-label" white-space="nowrap" testId="footer-primary-title"
+                      Keys(keys="↵")
+                    column width=1 height=14 background-color="-exact-separator" aria-hidden=true
+                  button press=toggleActions aria-label="Actions" aria-expanded=(panel == "item") aria-controls="actions" class=FooterCommand testId="open-actions"
+                    text "Actions" font="-exact-footnote" font-weight=500 color="-exact-secondary-label"
+                    Keys(keys="⌘ K")
+            // The open panel, in a Liquid Glass card over the footer's left (the app menu) or
+            // right (a row's Actions), as Raycast's: its sections, each under a title and after a
+            // hairline. It fades in and out, as Raycast's does. A click beside it closes it.
+            if actionsOpen
+              // A click beside the panel: a button, which takes the click even while the popover
+              // is not yet key (a plain box's press would only activate it), unlabelled (a label
+              // shows as a tooltip on the Mac) and hidden from VoiceOver, where Escape closes it.
+              button press=closeActions appearance="none" aria-hidden=true position="absolute" inset=0 tabindex=-1 testId="actions-scrim"
+            if panelMounted
+              column id="actions" aria-label=(panelKind == "app" ? "Magnitor" : `Actions for ${itemTitle}`) aria-hidden=(not actionsOpen) inert=(not actionsOpen) class=ActionsCard left=(panelKind == "item" ? "auto" : 8) right=(panelKind == "item" ? 8 : "auto") opacity=fadeOpacity testId="actions"
+                scroll max-height="24rem" scrollbar-width="none"
+                  column padding=8 gap=0
+                    for sec, si in panelSections key=sec
+                      if si > 0
+                        column height=1 margin-top=6 margin-bottom=6 margin-left=2 margin-right=2 background-color="light-dark(rgba(0,0,0,0.1), rgba(255,255,255,0.1))" aria-hidden=true
+                      if sec == "app"
+                        text (update.current != "" ? `Magnitor v${update.current}` : "Magnitor") class=PanelSection testId="actions-app"
+                      else if sec == "remote"
+                        text "Magnitor Remote" class=PanelSection testId="actions-remote"
+                      else if panelKind == "item" and si == 0
+                        text itemTitle class=PanelSection white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="actions-item"
+                      for id in actionShown.filter(x => actionSection(x) == sec) key=id
+                        // Settings… and Update open the Settings window, a link's to open.
+                        if id == "act-update" or id == "act-settings"
+                          link id=id href="/settings" target="settings" press=closeActions role="menuitem" aria-label=actionTitle(id, itemKind, actionFlag, shareCode, update.latest) class=PanelRow background-color=(actionLit == id ? "light-dark(rgba(0,0,0,0.07), rgba(255,255,255,0.1))" : "transparent") testId=id
+                            image actionIcon(id, itemKind, actionFlag) class=PanelIcon color=(id == "act-update" ? "-exact-system-blue" : "-exact-label") aria-hidden=true
+                            text (id == "act-settings" ? "Settings" : actionTitle(id, itemKind, actionFlag, shareCode, update.latest)) class=PanelTitle color=(id == "act-update" ? "-exact-system-blue" : "-exact-label")
+                            Keys(keys=actionKeys(id, itemKind))
+                        else
+                          ActionRow(icon=actionIcon(id, itemKind, actionFlag), title=actionTitle(id, itemKind, actionFlag, shareCode, update.latest), keys=actionKeys(id, itemKind), checked=(id == "act-control" and shareControl), destructive=actionDestructive(id), lit=(actionLit == id), id=id, run=runAction(id))
+            // Ending something asks first, over everything else in the popover: a dimmed layer,
+            // which cancels on a click, and the card centred on it.
+            if confirmKind != ""
+              column position="absolute" inset=0 align-items="center" justify-content="center" testId="confirm-layer"
+                button press=cancelAsked appearance="none" aria-hidden=true position="absolute" inset=0 tabindex=-1 background-color="light-dark(rgba(0,0,0,0.2), rgba(0,0,0,0.35))" testId="confirm-scrim"
+                column aria-modal=true aria-label=confirmQuestion position="relative" class=ConfirmCard testId=`${confirmKind}-dialog`
+                  text confirmQuestion font="-exact-body" font-weight=500 text-align="center" testId=`${confirmKind}-confirm-text`
+                  row gap=8
+                    button press=cancelAsked class=ConfirmCancel testId=`${confirmKind}-cancel`
+                      text "Cancel"
+                    button press=confirmAsked class=ConfirmGo testId=`${confirmKind}-confirm`
+                      text confirmLabel color="white" font-weight=600
         if e.name == "settings"
           column navigationKey=`${e.id}` navigationScroll="settings-form" position="absolute" inset=0 display="flex" flex-direction="column" testId="settings"
             header display="flex" align-items="center"
@@ -1916,21 +2710,44 @@ component Magnitor
                 row
                   text "Share Activity with iPhone"
                   input type="checkbox" switch checked=shareOn change=setShareOn aria-label="Share Activity with iPhone" testId="share-on"
-                if shareOn and shareCode != ""
-                  row
-                    text "Pairing Code" flex=1
-                    text shareCode font-variant-numeric="tabular-nums" testId="share-code"
-                    button press=copyShareCode aria-label="Copy Code" testId="share-copy"
-                      image "symbol:sf/doc.on.doc"
+                if shareOn
+                  // A phone that proved the code: allowed only by the person at the Mac, who
+                  // compares the digits both screens show.
+                  if sharePendingId != ""
+                    row gap=8 align-items="center" testId="share-pending"
+                      column flex=1 min-width=0 gap=2
+                        text `${sharePendingName} wants to pair` testId="share-pending-name"
+                        text `Allow it only if your iPhone shows ${sharePendingCheck}.` font="-exact-footnote" color="-exact-secondary-label" testId="share-pending-check"
+                      button press=denyDevice testId="share-deny"
+                        text "Don’t Allow"
+                      button press=allowDevice buttonStyle="filled" testId="share-allow"
+                        text "Allow"
+                  if shareCode != "" and shareCodeValid
+                    row
+                      text "Pairing Code" flex=1
+                      text shareCode font-variant-numeric="tabular-nums" testId="share-code"
+                      button press=copyShareCode aria-label="Copy Code" testId="share-copy"
+                        image "symbol:sf/doc.on.doc"
+                    row
+                      button press=makeShareCode testId="share-new-code"
+                        text "New Code"
+                  else
+                    row
+                      button press=makeShareCode testId="share-pair"
+                        text "Pair an iPhone…"
                   row
                     text "Address" flex=1
                     text (shareAddress != "" ? shareAddress : "Not on a network") color="-exact-secondary-label" testId="share-address"
                   row
-                    button press=makeShareCode testId="share-new-code"
-                      text "New Code"
-                  row
                     text "Allow Control from iPhone"
                     input type="checkbox" switch checked=shareControl change=setShareControl aria-label="Allow Control from iPhone" testId="share-control"
+                  if shareControl
+                    row
+                      text "Turn Off Control After"
+                      select value=`${shareControlOff}` change=setShareControlOff aria-label="Turn off control after" testId="share-control-off"
+                        for n in [15, 30, 60] key=n
+                          option `${minutesText(n)} unused` value=`${n}`
+                        option "Never" value="0"
                   if shareControl and not sharePointer
                     row
                       column flex=1 min-width=0 gap=2
@@ -1940,6 +2757,19 @@ component Magnitor
                         text "Open Settings"
                 footer
                   text shareNote testId="share-note"
+              if shareOn and shareDevices.length > 0
+                section
+                  header
+                    text "Paired iPhones"
+                  for d in shareDevices key=deviceId(d)
+                    row gap=8 align-items="center" delete=removeDevice(d)
+                      text deviceName(d) flex=1 min-width=0 testId=`share-device-${deviceId(d)}`
+                      if deviceName(d) == shareController
+                        text "Active now" font="-exact-footnote" color="-exact-system-orange" testId=`share-active-${deviceId(d)}`
+                      button press=removeDevice(d) destructive=true testId=`share-remove-${deviceId(d)}`
+                        text "Remove"
+                  footer
+                    text "Only these iPhones are answered. A removed iPhone needs a new code to pair again." testId="share-devices-note"
               section
                 header
                   text "Desktop Widget"
@@ -2073,12 +2903,16 @@ component PortRow
     browse: action
     stop: action
   view
-    row gap=4 align-items="center" padding-top=7 padding-bottom=7 border-top=(first ? "none" : "1px solid -exact-separator") testId=id
-      button id=`port-row-${server.pid}-${server.port}` press=open contextmenu=aim contextPopover="port-menu" aria-label=portLabel(server) display="flex" flex-direction="row" gap=8 align-items="center" flex=1 min-width=0 margin-left=-6 padding-left=6 border-radius=6 background-color=(lit ? "light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.1))" : "transparent") testId=`${id}-open`
-        text `${server.port}` font="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color=(server.dev ? "-exact-system-blue" : "-exact-secondary-label") width="3.4rem" flex-shrink=0 text-align="left" testId=`${id}-port`
+    row class=(lit ? ListRowLit : ListRow) gap=4 padding-right=4 testId=id
+      button id=`port-row-${server.pid}-${server.port}` press=open contextmenu=aim contextPopover="port-menu" aria-label=portLabel(server) display="flex" flex-direction="row" gap=8 align-items="center" flex=1 min-width=0 testId=`${id}-open`
+        // Its name, and under it its port (blue for a development server's), then the rest.
         column flex=1 min-width=0 gap=1 text-align="left"
-          text server.name text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`
-          text portDetail(server) font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-detail`
+          text server.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`
+          row gap=4 align-items="center" min-width=0
+            text `${server.port}` font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" color=(server.dev ? "-exact-system-blue" : "-exact-secondary-label") flex-shrink=0 testId=`${id}-port`
+            if portDetail(server) != ""
+              text "·" font="-exact-caption1" color="-exact-tertiary-label" flex-shrink=0 aria-hidden=true
+              text portDetail(server) font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" min-width=0 testId=`${id}-detail`
           if server.exposed
             row gap=3 align-items="center"
               image "symbol:sf/wifi" font="-exact-caption2" color="-exact-system-orange" aria-hidden=true
@@ -2090,59 +2924,117 @@ component PortRow
         button press=stop aria-label=`Stop ${server.name} on port ${server.port}` padding=6 border-radius=6 color="-exact-secondary-label" testId=`${id}-stop`
           image "symbol:sf/stop.circle"
 
-// A developer file's row: its checkbox, what it is and where, its size, and Show in Finder.
+// Keys as keycaps, space-separated (`"⌘ K"`); "" for none.
+component Keys
+  props
+    keys: string
+  view
+    row gap=4 flex-shrink=0 aria-hidden=true
+      for k in keys.split(" ").filter(k => k != "") key=k
+        column class=Keycap
+          text k class=KeycapText
+
+// A row of the footer's panels, as Raycast's: its symbol and title, red when it ends something,
+// and at its end a checkmark while on and its keys (↵ on the primary row). `run` runs its
+// command and closes the panel, as Raycast's does; Return presses the highlighted (`lit`) row
+// through the popover's key handler.
+component ActionRow
+  props
+    icon: string
+    title: string
+    keys: string
+    checked: bool
+    destructive: bool
+    lit: bool
+    id: string
+    run: action
+  view
+    button id=id press=run appearance="none" role="menuitem" aria-label=(checked ? `${title}, on` : title) class=PanelRow background-color=(lit ? "light-dark(rgba(0,0,0,0.07), rgba(255,255,255,0.1))" : "transparent") testId=id
+      image icon class=PanelIcon color=(destructive ? "-exact-system-red" : "-exact-label") aria-hidden=true
+      text title class=PanelTitle color=(destructive ? "-exact-system-red" : "-exact-label")
+      if checked
+        image "symbol:checkmark" font="-exact-footnote" color="-exact-secondary-label" aria-hidden=true testId=`${id}-checked`
+      Keys(keys=keys)
+
+// A developer file's row, as a Raycast list's: its checkbox, then what it is and where (a click
+// there, or Return while it is highlighted, flips the checkbox), and its size. Show in Finder,
+// Copy Path and Move to Trash are in its Actions (⌘K, a right-click).
 component DevRow
   props
     item: DevItem
     on: bool
-    first: bool
+    // Highlighted by the list's keys (↑ ↓).
+    lit: bool
     id: string
-    // `choose` takes the checkbox's new value.
+    // The row's element id, which the keys scroll into view.
+    rowId: string
+    // `choose` takes the checkbox's new value; `toggle` flips it.
     choose: action
-    reveal: action
+    toggle: action
+    aim: action
   view
-    row gap=10 align-items="center" padding-top=8 padding-bottom=8 border-top=(first ? "none" : "1px solid -exact-separator") testId=id
+    row class=(lit ? ListRowLit : ListRow) testId=id
       input type="checkbox" checked=on change=choose aria-label=devLabel(item) testId=`${id}-check`
-      column flex=1 min-width=0 gap=1
-        row gap=8 align-items="baseline"
-          text item.name font-weight=500 flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`
-          text item.size font-variant-numeric="tabular-nums" testId=`${id}-size`
-        text devPlace(item) font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-place`
-        if item.note != ""
-          row gap=4 align-items="center"
-            image "symbol:sf/exclamationmark.triangle.fill" font="-exact-caption2" color="-exact-system-orange" aria-hidden=true
-            text item.note font="-exact-caption2" color="-exact-system-orange" testId=`${id}-note`
-        else if item.age != ""
-          text item.age font="-exact-caption2" color="-exact-tertiary-label" testId=`${id}-age`
-      button press=reveal aria-label=`Show ${item.name} in Finder` padding=6 border-radius=6 color="-exact-secondary-label" testId=`${id}-reveal`
-        image "symbol:search"
+      button id=rowId press=toggle contextmenu=aim aria-label=devLabel(item) aria-pressed=on display="flex" flex-direction="row" gap=8 align-items="center" flex=1 min-width=0 testId=`${id}-open`
+        column flex=1 min-width=0 gap=1 text-align="left"
+          text item.name font-weight=500 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`
+          text devPlace(item) font="-exact-caption1" color="-exact-secondary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-place`
+          if item.note != ""
+            row gap=4 align-items="center"
+              image "symbol:sf/exclamationmark.triangle.fill" font="-exact-caption2" color="-exact-system-orange" aria-hidden=true
+              text item.note font="-exact-caption2" color="-exact-system-orange" testId=`${id}-note`
+          else if item.age != ""
+            text item.age font="-exact-caption2" color="-exact-tertiary-label" testId=`${id}-age`
+        text item.size color="-exact-secondary-label" font-variant-numeric="tabular-nums" flex-shrink=0 testId=`${id}-size`
 
-// A tool's command in Developer Files: what it frees and how, with Run (asked first in the
-// footer) or, when Magnitor can't run it here, Copy.
+// A tool's command in Developer Files, as a Raycast list's row: what it frees and how, its
+// size, and Run (asked first) or, when Magnitor can't run it here, Copy. A click on the row, or
+// Return while it is highlighted, does the same; Copy Command is also in its Actions.
 component CommandRow
   props
     cmd: DevCommand
-    first: bool
+    lit: bool
     id: string
+    rowId: string
+    // The row's primary: Run (asked first) where Magnitor can run it, else Copy.
+    open: action
     run: action
     copy: action
+    aim: action
   view
-    column gap=3 padding-top=8 padding-bottom=8 border-top=(first ? "none" : "1px solid -exact-separator") testId=id
-      row gap=8 align-items="baseline"
-        text cmd.name font-weight=500 flex=1 min-width=0 testId=`${id}-name`
-        if cmd.size != ""
-          text cmd.size font-variant-numeric="tabular-nums" testId=`${id}-size`
-      text cmd.detail font="-exact-caption1" color="-exact-secondary-label" testId=`${id}-detail`
-      if cmd.note != ""
-        text cmd.note font="-exact-caption2" color="-exact-system-orange" testId=`${id}-note`
-      row gap=8 align-items="center" padding-top=2
-        text cmd.command font="-exact-caption1" font-family="ui-monospace, monospace" color="-exact-secondary-label" flex=1 min-width=0 testId=`${id}-command`
-        if cmd.available
-          button press=run padding-top=4 padding-bottom=4 padding-left=10 padding-right=10 border-radius=6 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" aria-label=`Run ${cmd.command}` testId=`${id}-run`
-            text "Run…" font="-exact-footnote" font-weight=500
-        else
-          button press=copy padding-top=4 padding-bottom=4 padding-left=10 padding-right=10 border-radius=6 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" aria-label=`Copy ${cmd.command}` testId=`${id}-copy`
-            text "Copy" font="-exact-footnote" font-weight=500
+    row class=(lit ? ListRowLit : ListRow) align-items="flex-start" testId=id
+      column width=24 height=24 border-radius=6 background-color=(cmd.available ? "-exact-system-indigo" : "light-dark(rgba(0,0,0,0.12), rgba(255,255,255,0.16))") align-items="center" justify-content="center" flex-shrink=0 margin-top=2 aria-hidden=true
+        image "symbol:package" font="-exact-caption1" color=(cmd.available ? "white" : "-exact-secondary-label")
+      button id=rowId press=open contextmenu=aim aria-label=`${cmd.name}: ${cmd.command}` display="flex" flex-direction="column" gap=2 flex=1 min-width=0 text-align="left" testId=`${id}-open`
+        row gap=8 align-items="baseline"
+          text cmd.name font-weight=500 flex=1 min-width=0 text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-name`
+          if cmd.size != ""
+            text cmd.size color="-exact-secondary-label" font-variant-numeric="tabular-nums" testId=`${id}-size`
+        text cmd.detail font="-exact-caption1" color="-exact-secondary-label" testId=`${id}-detail`
+        if cmd.note != ""
+          text cmd.note font="-exact-caption2" color="-exact-system-orange" testId=`${id}-note`
+        text cmd.command font="-exact-caption1" font-family="ui-monospace, monospace" color="-exact-tertiary-label" text-overflow="ellipsis" white-space="nowrap" overflow="hidden" testId=`${id}-command`
+      if cmd.available
+        button press=run padding-top=3 padding-bottom=3 padding-left=10 padding-right=10 border-radius=999 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" flex-shrink=0 aria-label=`Run ${cmd.command}` testId=`${id}-run`
+          text "Run…" font="-exact-footnote" font-weight=500
+      else
+        button press=copy padding-top=3 padding-bottom=3 padding-left=10 padding-right=10 border-radius=999 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" flex-shrink=0 aria-label=`Copy ${cmd.command}` testId=`${id}-copy`
+          text "Copy" font="-exact-footnote" font-weight=500
+
+// What Magnitor moved to the Trash this session, still taking space there, with Delete Now
+// (asked first): on Storage's overview and in a folder, as Developer Files has its own.
+component TrashNote
+  props
+    count: number
+    bytes: number
+    busy: bool
+    purge: action
+  view
+    row gap=8 align-items="center" padding-top=6 padding-bottom=6 padding-left=10 padding-right=6 border-radius=10 background-color="light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.07))" testId="trash-note"
+      image "symbol:delete" font="-exact-footnote" color="-exact-secondary-label" aria-hidden=true
+      text `${itemsText(count)} (${sizeText(bytes)}) in the Trash` font="-exact-footnote" color="-exact-secondary-label" flex=1 min-width=0 testId="trash-note-text"
+      button press=purge disabled=busy padding-top=3 padding-bottom=3 padding-left=10 padding-right=10 border-radius=999 background-color="light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.12))" testId="trash-note-purge"
+        text (busy ? "Deleting…" : "Delete Now") font="-exact-footnote" font-weight=500
 
 // The icon `procIcons` holds for row `i` ("" until it lands).
 fn iconAt(icons: AppIcon[], i: number): string = match icons.at(i) { case some(a) => a.icon, case none => "" }

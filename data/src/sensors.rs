@@ -99,7 +99,7 @@ mod mac {
         static kCFTypeDictionaryKeyCallBacks: Opaque;
         static kCFTypeDictionaryValueCallBacks: Opaque;
         fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
-        fn CFDictionaryCreate(allocator: Ref, keys: *const Ref, values: *const Ref, count: isize, key_callbacks: *const Opaque, value_callbacks: *const Opaque) -> Ref;
+        fn CFDictionaryCreate(allocator: Ref, keys: *const Ref, values: *const Ref, count: isize, key_callbacks: *const c_void, value_callbacks: *const c_void) -> Ref;
         fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
         fn CFStringGetCString(string: Ref, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
         fn CFStringGetTypeID() -> usize;
@@ -162,7 +162,7 @@ mod mac {
             let usage = CFNumberCreate(std::ptr::null(), INT, &SENSOR_USAGE as *const i32 as *const c_void);
             let keys = [cf_string(c"PrimaryUsagePage"), cf_string(c"PrimaryUsage")];
             let values = [page, usage];
-            let matching = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            let matching = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 2, &kCFTypeDictionaryKeyCallBacks as *const Opaque as *const c_void, &kCFTypeDictionaryValueCallBacks as *const Opaque as *const c_void);
             IOHIDEventSystemClientSetMatching(client, matching);
             for r in [matching, page, usage, keys[0], keys[1]] {
                 CFRelease(r);

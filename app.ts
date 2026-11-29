@@ -1,7 +1,7 @@
 // Magnitor: the quick sources. The Rust crate in data/ answers `usage` and `contents`, walking the
 // folders on many threads; this answers the disk's size with `df`, the apps' names from
-// Spotlight, Show in Finder and a local server's page with `open`, moves Developer Files to the
-// Trash (modules/apple's `trash`, Finder's own, so Put Back works) and deletes for good what it
+// Spotlight, Show in Finder and a local server's page with `open`, moves Developer Files and
+// Storage's items to the Trash (modules/apple's `trash`, Finder's own, so Put Back works) and deletes for good what it
 // moved there when asked (`purge`), resolves a folder Settings' picker chose, and keeps the desktop
 // widget's reading (`saveWidget`, which the widget's `widgetVitals` reads). Every child runs with
 // the home directory as its working directory, so paths here are relative to it.
@@ -76,13 +76,27 @@ export function trashable(path: string, roots: string[] = []): boolean {
   return parts.length >= 2 && parts[0] !== 'Library' && !parts[0].startsWith('.') && projectFolder(parts[parts.length - 1]);
 }
 
+// The folders Storage measures, from home (data/src/lib.rs's FOLDERS). What is directly in one
+// may go to the Trash from its contents, one item at a time and asked first: never the folder
+// itself, nor anything deeper the view never listed.
+const MEASURED = [
+  'Library/Caches', 'Library/Developer/Xcode/DerivedData', 'Documents', 'Downloads', 'Desktop', 'Pictures', 'Movies', 'Music',
+];
+
+export function storageItem(path: string): boolean {
+  const folder = MEASURED.find((m) => path.startsWith(`${m}/`));
+  if (!folder) return false;
+  const name = path.slice(folder.length + 1);
+  return name !== '' && name !== '.' && name !== '..' && !name.includes('/');
+}
+
 const items = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`;
 
 // What the Trash took, as the view's notice says it.
 export function trashMessage(asked: number, moved: number, bytes: number): string {
   if (moved === 0) return asked === 1 ? 'Couldn’t move it to the Trash. It may be in use or protected.' : 'Couldn’t move them to the Trash. They may be in use or protected.';
   if (moved < asked) return `Moved ${moved} of ${items(asked)} to the Trash. The rest are in use or protected.`;
-  return `Moved ${items(moved)} to the Trash. Delete them from the Trash to free ${formatBytes(bytes)}.`;
+  return `Moved ${items(moved)} to the Trash. Delete ${moved === 1 ? 'it' : 'them'} from the Trash to free ${formatBytes(bytes)}.`;
 }
 
 // What deleting the moved items did, as the view's notice says it.
@@ -174,10 +188,11 @@ const sources: TypeScriptSources = {
       return { ok: false };
     }
   },
-  // Developer Files to the Trash, by the native module (FileManager's `trashItem`, as Finder
-  // moves them). `bytes` is what the view chose, for the notice.
+  // Developer Files, or an item in one of Storage's folders, to the Trash, by the native module
+  // (FileManager's `trashItem`, as Finder moves them). `bytes` is what the view chose, for the
+  // notice.
   trashItems: async ([paths, bytes, roots], _store, _storage, native): Promise<Result<'trashItems'>> => {
-    const asked = paths.filter((p) => trashable(p, roots));
+    const asked = paths.filter((p) => trashable(p, roots) || storageItem(p));
     if (asked.length === 0) return { ok: false, moved: [], message: 'Nothing here can be moved to the Trash.' };
     if (!native?.available) return { ok: false, moved: [], message: 'The Mac app moves files to the Trash.' };
     try {

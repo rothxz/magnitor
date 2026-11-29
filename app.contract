@@ -661,7 +661,7 @@ style ActionsCard
   -exact-glass-tint = "light-dark(rgba(255,255,255,0.4), rgba(58,60,68,0.4))"
   border-radius = 14
   border = "1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.14))"
-  box-shadow = "0 6px 14px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.2)"
+  box-shadow = "0 0 8px rgba(0,0,0,0.3), 0 0 2px rgba(0,0,0,0.2)"
 
 // A confirmation, as Raycast's: a glass card in the middle of the popover over a dimmed list,
 // its question, then Cancel and the red command side by side. Drawn in the popover, as the

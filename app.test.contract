@@ -788,6 +788,28 @@ test "a server's details, where Stop asks first and Cancel stops nothing"
   clock data
   expect text "port-0-name" == "postgres"
 
+test "a long command folds to three lines with Show More; a short one has no button"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-ports"
+  clock data
+  tap "port-0-open"
+  expect tree missing "port-command-more"
+  tap "port-back"
+  tap "port-1-open"
+  expect text "port-title" == "postgres"
+  expect text "port-command-more" == "Show More"
+  tap "port-command-more"
+  expect text "port-command-more" == "Show Less"
+  tap "port-command-more"
+  expect text "port-command-more" == "Show More"
+  tap "port-back"
+  tap "port-1-open"
+  expect text "port-command-more" == "Show More"
+  clock data
+  expect no failures
+
 test "a server open to the network says so, and a row's Stop ends it at once"
   clock +2000 real
   tap "status-item"

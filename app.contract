@@ -447,6 +447,9 @@ fn actionDestructive(id: string): bool = id == "act-stop-share" or id == "item-s
 // to Trash, and ⌘R measures again (`storeChord`).
 fn actionKeys(id: string, kind: string): string = id == "act-settings" ? "⌘ ," : id == "act-quit" ? "⌘ Q" : id == "item-open" ? "↵" : not storeKind(kind) ? "" : id == "item-reveal" ? "⌘ ↵" : id == "item-copy" ? "⌘ ⇧ C" : id == "item-trash" ? "⌃ X" : id == "item-rescan" ? "⌘ R" : ""
 // The menu bar item's title when it shows the load instead of an icon: "–" before a reading.
+// A command past about three lines of the detail's width folds to three, with Show More.
+fn longCommand(command: string): bool = command.length > 150
+
 fn trayTitle(show: string, v: Vitals): string = v.pressure == "" ? (show == "cpu" ? "CPU –" : "CPU – · MEM –") : show == "cpu" ? `CPU ${round(v.cpu)}%` : `CPU ${round(v.cpu)}% · MEM ${round(v.memory)}%`
 
 fn number(v: string): number = match parseNumber(v) { case some(n) => n, case none => 0 }
@@ -804,6 +807,8 @@ component Magnitor
   state portEnding = ""
   state portNotice = ""
   state othersShown = false
+  // Whether a server's long command shows whole; a new server starts folded.
+  state commandWhole = false
   state aimedServerPid = -1
   state aimedServerPort = -1
   resource ports = ports(tick) when isMain and tab == "ports" as shape Ports else empty() transient
@@ -1992,6 +1997,9 @@ component Magnitor
     portSelected = `${pid}:${port}`
     portEnding = ""
     portNotice = ""
+    commandWhole = false
+  action toggleCommand
+    commandWhole = not commandWhole
   action closePort
     portPid = -1
     portNumber = -1
@@ -2561,7 +2569,11 @@ component Magnitor
                           Field(label="Running For", value=s.running, first=false, id="port-running")
                         if s.folder != ""
                           Field(label="Folder", value=s.folder, first=false, id="port-folder")
-                      text s.command font="-exact-caption1" color="-exact-secondary-label" padding-left=4 padding-right=4 testId="port-command"
+                      column gap=2 min-width=0
+                        text s.command font="-exact-caption1" color="-exact-secondary-label" overflow-wrap="break-word" line-clamp=(longCommand(s.command) and not commandWhole ? 3 : 0) padding-left=4 padding-right=4 testId="port-command"
+                        if longCommand(s.command)
+                          button press=toggleCommand appearance="none" aria-expanded=commandWhole align-self="flex-start" padding-left=4 padding-right=4 padding-top=2 padding-bottom=2 testId="port-command-more"
+                            text (commandWhole ? "Show Less" : "Show More") font="-exact-caption1" font-weight=500 color="-exact-system-blue"
                       if portNotice != ""
                         text portNotice font="-exact-footnote" color="-exact-secondary-label" testId="port-detail-notice"
             // The footer, as Raycast's: on the left a round glass button, Magnitor's mark, which

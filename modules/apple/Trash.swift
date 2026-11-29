@@ -1,5 +1,5 @@
-// Developer Files' Trash: each path (from the home folder, or absolute inside a folder Settings
-// adds to the walk, as app.ts checked it) moved as Finder moves it, with FileManager's
+// Developer Files' and Storage's Trash: each path (from the home folder, or absolute inside a
+// folder Settings adds to the walk, as app.ts checked it) moved as Finder moves it, with FileManager's
 // `trashItem`, so Finder's Put Back returns it. A path that can't be moved (in use, protected,
 // already gone) is left out of `moved`; the others still go.
 //

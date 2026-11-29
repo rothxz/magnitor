@@ -52,7 +52,7 @@ test "each folder's size and share of the total"
   expect tree missing "slice-music"
   expect text "disk" == "These folders use <0.1% of your disk. 512 GB is free."
   expect tree missing "clear"
-  expect text "quit" == "Quit Magnitor"
+  expect tree has "open-menu"
 
 test "Measure Again asks the folders again"
   clock +2000 real
@@ -85,9 +85,11 @@ test "App caches opens each app's cache, by the app's name, largest first"
   expect text "item-name-2" == "Other files"
   expect text "item-size-2" == "8 KB"
   expect text "item-percent-2" == "10%"
-  tap "item-reveal-0"
+  // A row shows its item in Finder.
+  tap "item-0"
   clock data
   expect no failures
+  expect state storeLitKey == "Library/Caches/com.alpha"
   tap "back"
   expect text "total" == "823 KB"
   expect tree missing "folder-name"
@@ -202,6 +204,7 @@ test "another user's process can be inspected, not quit"
   expect text "info-user" == "root"
   expect text "end-why" == "launchd belongs to root. You can quit only your own processes."
 
+// A process's details keep their actions in the footer's Actions panel, not on the page.
 test "Quit and Force Quit ask first, and Cancel ends nothing"
   clock +2000 real
   tap "status-item"
@@ -214,13 +217,32 @@ test "Quit and Force Quit ask first, and Cancel ends nothing"
   tap "proc-0"
   clock data
   expect tree missing "end-why"
-  tap "end-quit"
+  expect tree missing "footer-primary"
+  tap "open-actions"
+  clock +200
+  expect state panel == "item"
+  expect state itemKind == "info"
+  expect text "actions-item" == "Finder"
+  expect tree has "item-reveal"
+  expect tree has "item-copy"
+  tap "item-quit"
+  clock settle
+  expect state actionsOpen == false
   expect text "end-confirm-text" == "Quit “Finder”?"
+  expect text "end-confirm" == "Quit"
   tap "end-cancel"
-  expect tree missing "end-confirm-text"
-  tap "end-force"
+  expect tree missing "end-dialog"
+  expect state ending == ""
+  type "root" key "Meta+k"
+  clock +200
+  expect state itemKind == "info"
+  tap "item-force"
+  clock settle
   expect text "end-confirm-text" == "Force quit “Finder”? It ends at once, and anything unsaved in it is lost."
-  tap "end-cancel"
+  expect text "end-confirm" == "Force Quit"
+  // Escape cancels, as the dialog's Cancel does.
+  type "root" key "Escape"
+  expect tree missing "end-dialog"
   expect state ended == none
   expect state ending == ""
 
@@ -287,12 +309,199 @@ test "↑ and ↓ move the highlight, Enter opens it, and ⌘K opens its actions
   expect state highlighted == 0
   type "search" key "ArrowUp"
   expect state highlighted == 0
+  expect tree has "footer-primary"
   type "search" key "Meta+k"
+  clock +200
   expect state aimedPid >= 0
-  expect tree has "menu-open"
-  tap "menu-open"
+  expect state panel == "item"
+  expect state actionLit == "item-open"
+  tap "item-open"
+  clock data
+  expect state actionsOpen == false
+  expect state listKeys == false
+
+// The footer, as Raycast's: on the left a round button opens the app menu, of Magnitor's own
+// commands and Magnitor Remote's; on the right a pill runs the highlighted row's primary
+// command and opens its Actions (⌘K). A row runs its command and closes its panel.
+test "the round button opens the app menu, and Share with iPhone turns sharing on from it"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  expect tree has "open-settings"
+  expect tree missing "actions"
+  tap "open-menu"
+  clock +200
+  expect state panel == "app"
+  expect tree has "act-share"
+  expect tree has "act-settings"
+  expect tree has "act-quit"
+  expect tree has "actions-app"
+  expect text "actions-remote" == "Magnitor Remote"
+  expect tree missing "act-stop-share"
+  tap "act-share"
+  expect state shareOn == true
+  expect state actionsOpen == false
+  expect tree has "footer-status"
+  tap "open-menu"
+  clock +200
+  expect tree has "act-control"
+  tap "act-control"
+  expect state shareControl == true
+  tap "open-menu"
+  clock +200
+  expect tree has "act-control-checked"
+  tap "act-stop-share"
+  expect state shareOn == false
+  expect state shareControl == false
+  expect text "footer-status" == ""
+
+test "↓ moves the app menu's highlight round its rows, and Escape closes it"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "open-menu"
+  clock +200
+  expect state actionLit == "act-settings"
+  type "root" key "ArrowDown"
+  expect state actionLit == "act-quit"
+  type "root" key "ArrowDown"
+  expect state actionLit == "act-share"
+  type "root" key "ArrowDown"
+  expect state actionLit == "act-settings"
+  type "root" key "ArrowUp"
+  expect state actionLit == "act-share"
+  type "root" key "Escape"
+  expect state actionsOpen == false
+
+test "Return presses the app menu's highlighted row, and the panel has no search"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "open-menu"
+  clock +200
+  expect tree missing "actions-search"
+  type "root" key "ArrowUp"
+  expect state actionLit == "act-share"
+  type "root" key "Enter"
+  expect state shareOn == true
+  expect state actionsOpen == false
+
+test "a click beside a panel closes it"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "open-menu"
+  // Seen at once, before any timer: its fade is steps of state, never an animation.
+  expect state panelStep >= 1
+  clock +200
+  expect tree has "actions"
+  tap "actions-scrim"
+  clock +200
+  expect tree missing "actions"
+
+// With no row highlighted the pill is Actions alone, for the first row; ↓ adds the primary.
+test "Actions in the footer opens the row's panel, and Magnitor's own row has no Quit there"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-tasks"
+  clock data
+  expect state highlighted == -1
+  expect tree has "open-actions"
+  expect tree missing "footer-primary"
+  type "search" "Magnitor"
+  clock data
+  expect text "footer-primary-title" == "Show Info"
+  tap "open-actions"
+  clock +200
+  expect state panel == "item"
+  expect state aimedName == "Magnitor"
+  expect text "actions-item" == "Magnitor"
+  expect tree has "item-open"
+  expect tree missing "item-quit"
+  expect tree missing "item-force"
+  expect tree missing "act-settings"
+  type "root" key "Meta+k"
+  expect state actionsOpen == false
+  tap "footer-primary"
   clock data
   expect state listKeys == false
+
+// Storage's lists take Activity's keys: Developer Files, then each group's folders largest
+// first (Xcode build data's 164 KB before App caches' 82 KB).
+test "Storage's rows: ↑ and ↓ move the highlight, Return opens a folder, ⌘K its actions, Escape goes back"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-storage"
+  clock data
+  expect tree has "footer-pill"
+  expect tree missing "footer-primary"
+  type "root" key "ArrowDown"
+  expect state storeLitKey == "dev"
+  expect text "footer-primary-title" == "Show Developer Files"
+  type "root" key "ArrowDown"
+  expect state storeLitKey == "derived"
+  type "root" key "ArrowDown"
+  expect state storeLitKey == "caches"
+  expect text "footer-primary-title" == "Show Contents"
+  type "root" key "Meta+k"
+  expect state panel == "item"
+  expect text "actions-item" == "App caches"
+  expect tree has "item-open"
+  expect tree has "item-reveal"
+  expect tree has "item-rescan"
+  expect tree missing "item-trash"
+  type "root" key "ArrowDown"
+  type "root" key "ArrowDown"
+  expect state actionLit == "item-copy"
+  type "root" key "Enter"
+  expect state actionsOpen == false
+  expect text "store-notice" == "Copied the path."
+  type "root" key "Enter"
+  clock data
+  expect text "folder-name" == "App caches"
+  type "root" key "ArrowDown"
+  expect text "footer-primary-title" == "Show in Finder"
+  type "root" key "Escape"
+  expect state opened == ""
+  expect state storeLitKey == "caches"
+
+// One item at a time: asked first in the card, gone from the list at once, and what it held
+// waits in the Trash until Delete Now. The folder's own loose files are no one item.
+test "a folder's item goes to the Trash from its actions, asked first, and Delete Now empties it"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-storage"
+  clock data
+  tap "slice-caches"
+  clock data
+  tap "item-2" contextmenu
+  expect state panel == "item"
+  expect text "actions-item" == "Other files"
+  expect tree missing "item-trash"
+  type "root" key "Escape"
+  tap "item-0" contextmenu
+  expect text "actions-item" == "Alpha"
+  tap "item-trash"
+  expect text "trash-confirm-text" == "Move “Alpha” (49 KB) to the Trash? You can put it back from the Trash until you empty it."
+  type "root" key "Escape"
+  expect tree missing "trash-dialog"
+  expect text "item-name-0" == "Alpha"
+  type "root" key "Control+x"
+  expect tree has "trash-dialog"
+  tap "trash-confirm"
+  clock data
+  expect text "store-notice" == "Moved 1 item to the Trash. Delete it from the Trash to free 49 KB."
+  expect text "item-name-0" == "CocoaPods"
+  expect text "trash-note-text" == "1 item (49 KB) in the Trash"
+  tap "trash-note-purge"
+  expect text "purge-confirm-text" == "Delete the item Magnitor moved to the Trash for good, freeing 49 KB? They can’t be put back. Nothing else in the Trash is touched."
+  tap "purge-confirm"
+  clock data
+  expect text "store-notice" == "Deleted 1 item for good, freeing 49 KB."
+  expect tree missing "trash-note"
 
 test "a search highlights its top match, and Enter opens it"
   clock +2000 real
@@ -307,7 +516,7 @@ test "a search highlights its top match, and Enter opens it"
   clock data
   expect text "info-pid" == "1"
 
-// Settings. The gear in the popover's footer (⌘,) opens the Mac's Settings window; these open
+// Settings. Settings in the footer's app menu (⌘,) opens the Mac's Settings window; these open
 // Settings at its route in the main window (`at "/settings"`), where it is a screen over the
 // app with Done. tools/home/.vitals is the machine under load: CPU 97%, memory 62%. The main
 // window watches it every five seconds while the widget is kept up to date (the default).
@@ -547,14 +756,30 @@ test "a server's details, where Stop asks first and Cancel stops nothing"
   expect text "port-folder" == "~/Projects/web"
   expect text "port-command" == "node node_modules/.bin/vite --port 3000"
   expect tree missing "port-exposed-note"
-  tap "port-copy-url"
+  expect tree missing "footer-primary"
+  tap "open-actions"
+  clock +200
+  expect state itemKind == "portDetail"
+  expect text "actions-item" == "vite"
+  expect tree has "item-browse"
+  expect tree has "item-reveal"
+  expect tree has "item-copy-command"
+  tap "item-copy-url"
+  expect state actionsOpen == false
   expect text "port-detail-notice" == "Copied the URL."
-  tap "port-stop"
+  type "root" key "Meta+k"
+  clock +200
+  tap "item-stop"
+  clock settle
   expect text "port-confirm-text" == "Stop vite on port 3000?"
   tap "port-cancel"
-  expect tree missing "port-confirm-text"
+  expect tree missing "port-dialog"
+  expect state portEnding == ""
   expect text "port-title" == "vite"
-  tap "port-force"
+  type "root" key "Meta+k"
+  clock +200
+  tap "item-force"
+  clock settle
   expect text "port-confirm-text" == "Force stop vite on port 3000? It ends at once, and anything unsaved in it is lost."
   tap "port-confirm"
   clock data
@@ -608,7 +833,10 @@ test "Storage leads to Developer Files: project folders and caches, largest firs
   expect text "dev-cache-1-size" == "33 KB"
   expect text "dev-cache-2-name" == "CocoaPods cache"
   expect text "dev-cache-2-size" == "25 KB"
-  tap "dev-cache-1-reveal"
+  tap "dev-cache-1-open" contextmenu
+  expect text "actions-item" == "npm cache"
+  expect tree has "item-trash"
+  tap "item-reveal"
   clock data
   expect no failures
   tap "clean-back"
@@ -654,6 +882,34 @@ test "choosing what to clean up, and Move to Trash asks first"
   clock data
   expect text "dev-summary" == "139 KB in 4 items you can clean up"
 
+test "Return chooses the highlighted developer file, and ⌃X moves it alone to the Trash, asked first"
+  clock +2000 real
+  tap "status-item"
+  clock settle
+  tap "tab-storage"
+  clock data
+  tap "dev-card"
+  tap "clean-none"
+  type "root" key "ArrowDown"
+  expect text "footer-primary-title" == "Select"
+  type "root" key "Enter"
+  expect text "clean-chosen" == "98 KB"
+  expect text "footer-primary-title" == "Deselect"
+  type "root" key "ArrowDown"
+  type "root" key "Enter"
+  expect text "clean-chosen" == "164 KB"
+  type "root" key "Control+x"
+  expect text "trash-confirm-text" == "Move Node modules in “web” (66 KB) to the Trash? It’s rebuilt or downloaded again when a project needs it."
+  tap "trash-confirm"
+  clock data
+  expect text "clean-notice" == "Moved 1 item to the Trash. Delete it from the Trash to free 66 KB."
+  expect text "dev-project-1-name" == "web"
+  expect text "dev-project-1-place" == "Next.js build · ~/Projects/web"
+  expect text "clean-chosen" == "98 KB"
+  type "root" key "Escape"
+  expect state cleaning == false
+  expect state storeLitKey == "dev"
+
 test "↑ and ↓ move through Ports, Enter opens a server, and ⌘K opens its actions"
   clock +2000 real
   tap "status-item"
@@ -673,9 +929,26 @@ test "↑ and ↓ move through Ports, Enter opens a server, and ⌘K opens its a
   expect text "port-number" == "5432"
   tap "port-back"
   expect state portAt == 1
+  expect text "footer-primary-title" == "Show Details"
   type "root" key "Meta+k"
   expect state aimedServerPort == 5432
-  expect tree has "port-menu-info"
+  expect state panel == "item"
+  expect text "actions-item" == "postgres"
+  expect tree has "item-open"
+  expect tree has "item-copy-command"
+  expect tree has "item-force"
+  expect tree missing "item-browse"
+  type "root" key "Escape"
+  type "root" key "ArrowUp"
+  type "root" key "Meta+k"
+  expect text "actions-item" == "vite"
+  expect tree has "item-browse"
+  type "root" key "ArrowDown"
+  type "root" key "ArrowDown"
+  expect state actionLit == "item-copy-url"
+  type "root" key "Enter"
+  expect state actionsOpen == false
+  expect text "port-notice" == "Copied the URL."
 
 test "Delete Now deletes for good only what Magnitor moved, and asks first"
   clock +2000 real

@@ -166,6 +166,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # prepare-macos.sh fetches only the crates Exact's own lock names, and builds resolve
+      # offline, so data/'s own dependencies (objc2-core-media and the rest of Cargo.lock) are
+      # fetched here. Against EXACT_REF_MACOS the committed lock should come back unchanged.
+      - name: Fetch the app's locked crates
+        run: |
+          bun exact.mjs lock
+          if ! git diff --quiet -- Cargo.lock; then
+            echo "::warning::Cargo.lock changed when resolved against EXACT_REF_MACOS: run 'bun exact.mjs lock' locally and commit it."
+          fi
+
       # A test build: ad hoc signed, for trying on your own Mac (Gatekeeper asks on first open).
       - name: Build (ad hoc)
         if: env.PUBLISH != 'true'
@@ -291,6 +301,14 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # The committed Cargo.lock is captured against EXACT_REF_MACOS (the Exact you build with
+      # locally). This job builds against EXACT_REF_LINUX, whose crate graph differs, so the lock
+      # is resolved again here: that Exact's lock decides every crate it names, the committed lock
+      # the rest (data/'s own dependencies), and it downloads what the cache lacks. The result
+      # stays on the runner.
+      - name: Resolve Cargo.lock for this Exact
+        run: bun exact.mjs lock
 
       - name: Build Linux host
         id: build

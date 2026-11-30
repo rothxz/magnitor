@@ -28,12 +28,20 @@ Live CPU, memory and thermal readings, a searchable process list, and a disk-spa
 
 <table>
 <tr>
-<td align="center"><img src="assets/screenshot-popover.png" alt="Magnitor's Activity Monitor tab open from the macOS menu bar, showing CPU, memory and the process list" width="420" /></td>
-<td align="center"><img src="assets/screenshot-linux.png" alt="Magnitor's Activity tab open from the Ubuntu top bar, showing CPU, memory and the process list" width="420" /></td>
+<td align="center"><img src="assets/screenshot-activity.png" alt="Magnitor's Activity tab open from the macOS menu bar, showing CPU, memory and the process list" width="280" /></td>
+<td align="center"><img src="assets/screenshot-storage.png" alt="Magnitor's Storage tab open from the macOS menu bar, showing disk usage, the Trash and folders you can clean up" width="280" /></td>
+<td align="center"><img src="assets/screenshot-ports.png" alt="Magnitor's Ports tab open from the macOS menu bar, listing development servers and other open ports" width="280" /></td>
 </tr>
 <tr>
-<td align="center"><sub>macOS menu bar</sub></td>
-<td align="center"><sub>Linux tray (Ubuntu, GNOME)</sub></td>
+<td align="center"><sub>macOS · Activity</sub></td>
+<td align="center"><sub>macOS · Storage</sub></td>
+<td align="center"><sub>macOS · Ports</sub></td>
+</tr>
+<tr>
+<td align="center" colspan="3"><img src="assets/screenshot-linux.png" alt="Magnitor's Activity tab open from the Ubuntu top bar, showing CPU, memory and the process list" width="280" /></td>
+</tr>
+<tr>
+<td align="center" colspan="3"><sub>Linux tray (Ubuntu, GNOME)</sub></td>
 </tr>
 </table>
 

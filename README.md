@@ -38,10 +38,17 @@ Live CPU, memory and thermal readings, a searchable process list, and a disk-spa
 <td align="center"><sub>macOS · Ports</sub></td>
 </tr>
 <tr>
-<td align="center" colspan="3"><img src="assets/screenshot-linux.png" alt="Magnitor's Activity tab open from the Ubuntu top bar, showing CPU, memory and the process list" width="280" /></td>
+<td align="center"><img src="assets/screenshot-linux-activity.png" alt="Magnitor's Activity tab open from the Ubuntu top bar, showing CPU, memory and the process list" width="280" /></td>
+<td align="center"><img src="assets/screenshot-linux-storage.png" alt="Magnitor's Storage tab open from the Ubuntu top bar, showing disk usage and folders you can clean up" width="280" /></td>
+<td align="center"><img src="assets/screenshot-linux-ports.png" alt="Magnitor's Ports tab open from the Ubuntu top bar, listing development servers and other open ports" width="280" /></td>
 </tr>
 <tr>
-<td align="center" colspan="3"><sub>Linux tray (Ubuntu, GNOME)</sub></td>
+<td align="center"><sub>Linux · Activity</sub></td>
+<td align="center"><sub>Linux · Storage</sub></td>
+<td align="center"><sub>Linux · Ports</sub></td>
+</tr>
+<tr>
+<td align="center" colspan="3"><sub>Linux screenshots: Ubuntu, GNOME</sub></td>
 </tr>
 </table>
 

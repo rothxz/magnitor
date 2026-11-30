@@ -111,7 +111,8 @@ pub fn local_address() -> Option<String> {
 }
 
 /// The Mac's name as Sharing settings show it.
-fn computer_name() -> String {
+#[cfg(target_os = "macos")]
+pub(crate) fn computer_name() -> String {
     std::process::Command::new("/usr/sbin/scutil")
         .args(["--get", "ComputerName"])
         .output()
@@ -119,6 +120,25 @@ fn computer_name() -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "Mac".into())
+}
+
+/// The computer's name as GNOME's About shows it: systemd's pretty hostname
+/// (`/etc/machine-info`), else the hostname.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn computer_name() -> String {
+    let pretty = std::fs::read_to_string("/etc/machine-info").ok().and_then(|t| pretty_hostname(&t));
+    pretty
+        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()))
+        .unwrap_or_else(|| "Computer".into())
+}
+
+/// `PRETTY_HOSTNAME=` in machine-info's shell-style lines, unquoted.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn pretty_hostname(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("PRETTY_HOSTNAME="))
+        .map(|v| v.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_owned())
+        .find(|v| !v.is_empty())
 }
 
 /// A share as a percentage to a tenth, for the phone's graphs.
@@ -944,7 +964,141 @@ mod bonjour {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Linux announces the service through Avahi, the mDNS daemon desktops run (avahi-daemon),
+/// with libavahi-client loaded when sharing starts: a system without it only goes unfound, and
+/// the phone can still be given the address.
+#[cfg(target_os = "linux")]
+mod bonjour {
+    use std::ffi::{c_char, c_int, c_void, CString};
+
+    type ThreadedPollNew = unsafe extern "C" fn() -> *mut c_void;
+    type ThreadedPollGet = unsafe extern "C" fn(*mut c_void) -> *const c_void;
+    type ThreadedPollDo = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type ThreadedPollFree = unsafe extern "C" fn(*mut c_void);
+    type ClientNew = unsafe extern "C" fn(*const c_void, c_int, *const c_void, *mut c_void, *mut c_int) -> *mut c_void;
+    type ClientState = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type ClientFree = unsafe extern "C" fn(*mut c_void);
+    type GroupNew = unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void;
+    type StringListAdd = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
+    type StringListFree = unsafe extern "C" fn(*mut c_void);
+    #[allow(clippy::type_complexity)]
+    type AddService = unsafe extern "C" fn(
+        *mut c_void,
+        c_int,
+        c_int,
+        c_int,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        u16,
+        *mut c_void,
+    ) -> c_int;
+    type Commit = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+    extern "C" {
+        fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    const RTLD_NOW: c_int = 2;
+    /// `AVAHI_CLIENT_S_RUNNING`, `AVAHI_IF_UNSPEC`, `AVAHI_PROTO_UNSPEC`.
+    const RUNNING: c_int = 2;
+    const UNSPEC: c_int = -1;
+
+    /// The registration: its client and the thread that keeps it answering, withdrawn when
+    /// dropped (freeing the client frees its entry group).
+    pub struct Announcement {
+        poll: *mut c_void,
+        client: *mut c_void,
+        stop: ThreadedPollDo,
+        free_poll: ThreadedPollFree,
+        free_client: ClientFree,
+    }
+
+    // SAFETY: the poll is stopped, then the client and poll freed, once, from whichever thread
+    // drops it; nothing else touches them after `announce` starts the poll.
+    unsafe impl Send for Announcement {}
+
+    fn open(name: &str) -> Option<*mut c_void> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: a valid C string; a library stays loaded for the process's life.
+        let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
+        (!handle.is_null()).then_some(handle)
+    }
+
+    /// A function of `lib` as type `T`, a function pointer matching its C declaration.
+    unsafe fn symbol<T: Copy>(lib: *mut c_void, name: &str) -> Option<T> {
+        let name = CString::new(name).ok()?;
+        let f = dlsym(lib, name.as_ptr());
+        (!f.is_null()).then(|| std::mem::transmute_copy::<*mut c_void, T>(&f))
+    }
+
+    pub fn announce(port: u16) -> Option<Announcement> {
+        let common = open("libavahi-common.so.3")?;
+        let client_lib = open("libavahi-client.so.3")?;
+        // SAFETY: each symbol is avahi's, typed as <avahi-common/thread-watch.h>,
+        // <avahi-common/strlst.h>, <avahi-client/client.h> and <avahi-client/publish.h> declare
+        // it; every pointer passed is valid for the call, and the client is made and its service
+        // committed before the poll's thread starts, so no lock is needed.
+        unsafe {
+            let poll_new: ThreadedPollNew = symbol(common, "avahi_threaded_poll_new")?;
+            let poll_get: ThreadedPollGet = symbol(common, "avahi_threaded_poll_get")?;
+            let poll_start: ThreadedPollDo = symbol(common, "avahi_threaded_poll_start")?;
+            let poll_stop: ThreadedPollDo = symbol(common, "avahi_threaded_poll_stop")?;
+            let poll_free: ThreadedPollFree = symbol(common, "avahi_threaded_poll_free")?;
+            let list_add: StringListAdd = symbol(common, "avahi_string_list_add")?;
+            let list_free: StringListFree = symbol(common, "avahi_string_list_free")?;
+            let client_new: ClientNew = symbol(client_lib, "avahi_client_new")?;
+            let client_state: ClientState = symbol(client_lib, "avahi_client_get_state")?;
+            let client_free: ClientFree = symbol(client_lib, "avahi_client_free")?;
+            let group_new: GroupNew = symbol(client_lib, "avahi_entry_group_new")?;
+            let add_service: AddService = symbol(client_lib, "avahi_entry_group_add_service_strlst")?;
+            let commit: Commit = symbol(client_lib, "avahi_entry_group_commit")?;
+
+            let poll = poll_new();
+            if poll.is_null() {
+                return None;
+            }
+            let mut error: c_int = 0;
+            // No flags: a daemon that isn't running is an error now rather than a wait.
+            let client = client_new(poll_get(poll), 0, std::ptr::null(), std::ptr::null_mut(), &mut error);
+            let done = Announcement { poll, client, stop: poll_stop, free_poll: poll_free, free_client: client_free };
+            if client.is_null() || client_state(client) != RUNNING {
+                return None;
+            }
+            let group = group_new(client, std::ptr::null(), std::ptr::null_mut());
+            if group.is_null() {
+                return None;
+            }
+            let name = CString::new(super::computer_name()).ok()?;
+            let service = CString::new(super::SERVICE).ok()?;
+            let version = CString::new("v=1").ok()?;
+            let txt = list_add(std::ptr::null_mut(), version.as_ptr());
+            let added = add_service(group, UNSPEC, UNSPEC, 0, name.as_ptr(), service.as_ptr(), std::ptr::null(), std::ptr::null(), port, txt);
+            list_free(txt);
+            if added < 0 || commit(group) < 0 || poll_start(poll) < 0 {
+                return None;
+            }
+            Some(done)
+        }
+    }
+
+    impl Drop for Announcement {
+        fn drop(&mut self) {
+            // SAFETY: made in `announce` and freed once; stopping a poll that never started
+            // is a no-op, and the client goes before its poll.
+            unsafe {
+                (self.stop)(self.poll);
+                if !self.client.is_null() {
+                    (self.free_client)(self.client);
+                }
+                (self.free_poll)(self.poll);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod bonjour {
     pub struct Announcement;
     pub fn announce(_port: u16) -> Option<Announcement> {
@@ -955,6 +1109,14 @@ mod bonjour {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_machine_infos_pretty_hostname() {
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"Studio Laptop\"\nCHASSIS=laptop\n"), Some("Studio Laptop".into()));
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=Desk\n"), Some("Desk".into()));
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\nICON_NAME=computer\n"), None);
+        assert_eq!(pretty_hostname(""), None);
+    }
     use crate::guard::tests::Phone;
 
     const LAN: &str = "192.168.1.30";

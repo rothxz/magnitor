@@ -57,6 +57,7 @@ pub fn apps_in(roots: &[PathBuf]) -> Vec<App> {
 }
 
 /// The Applications folders, the person's own last.
+#[cfg(not(target_os = "linux"))]
 fn roots() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> =
         ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].iter().map(PathBuf::from).collect();
@@ -66,8 +67,105 @@ fn roots() -> Vec<PathBuf> {
     roots
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn apps() -> Vec<App> {
     apps_in(&roots())
+}
+
+/// The apps a Linux desktop's launcher shows: each `.desktop` entry in the XDG data folders'
+/// `applications`, the person's own first, as the launcher picks one id found twice.
+#[cfg(target_os = "linux")]
+pub fn apps() -> Vec<App> {
+    desktop_apps_in(&linux::application_dirs())
+}
+
+/// The `.desktop` entries directly in each of `roots` that a launcher lists (an application,
+/// neither hidden nor `NoDisplay`), by their `Name`; an entry's file name found twice is the
+/// first root's, and so is a name.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn desktop_apps_in(roots: &[PathBuf]) -> Vec<App> {
+    let mut apps: Vec<App> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let Some(id) = path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".desktop")).map(str::to_owned) else { continue };
+            if ids.contains(&id) {
+                continue;
+            }
+            ids.push(id);
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Some(entry) = DesktopEntry::parse(&text) else { continue };
+            if !entry.listed() || apps.iter().any(|a| a.name.eq_ignore_ascii_case(&entry.name)) {
+                continue;
+            }
+            apps.push(App { name: entry.name, path: path.to_string_lossy().into_owned() });
+        }
+    }
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps
+}
+
+/// A `.desktop` file's `[Desktop Entry]` group, as much of it as the phone needs.
+#[derive(Debug, Default, PartialEq)]
+pub struct DesktopEntry {
+    pub name: String,
+    pub icon: String,
+    kind: String,
+    hidden: bool,
+    no_display: bool,
+    exec: bool,
+}
+
+impl DesktopEntry {
+    /// The main group's keys; `None` when it has no `Name`. Localized keys (`Name[fr]`) and
+    /// the other groups (an entry's actions) are passed over.
+    pub fn parse(text: &str) -> Option<DesktopEntry> {
+        let mut entry = DesktopEntry::default();
+        let mut main = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                main = line == "[Desktop Entry]";
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=').filter(|_| main) else { continue };
+            let value = value.trim();
+            match key.trim() {
+                "Name" => entry.name = value.to_owned(),
+                "Icon" => entry.icon = value.to_owned(),
+                "Type" => entry.kind = value.to_owned(),
+                "Hidden" => entry.hidden = value == "true",
+                "NoDisplay" => entry.no_display = value == "true",
+                "Exec" => entry.exec = !value.is_empty(),
+                _ => {}
+            }
+        }
+        (!entry.name.is_empty()).then_some(entry)
+    }
+
+    /// An application the launcher shows.
+    pub fn listed(&self) -> bool {
+        self.kind == "Application" && self.exec && !self.hidden && !self.no_display
+    }
+}
+
+/// `wpctl get-volume`'s line, `Volume: 0.40` or `Volume: 0.40 [MUTED]` (1.00 is 100%, and a
+/// boosted output can read past it).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_wpctl(text: &str) -> Option<Volume> {
+    let rest = text.trim().strip_prefix("Volume:")?.trim();
+    let level = rest.split_whitespace().next()?.parse::<f64>().ok()?;
+    Some(Volume { level: (level * 100.0).clamp(0.0, 100.0).round() as u8, muted: rest.contains("[MUTED]") })
+}
+
+/// `pactl get-sink-volume`'s first channel's percentage
+/// (`Volume: front-left: 26214 /  40% / -23.88 dB, …`) and `pactl get-sink-mute`'s `Mute: yes`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_pactl(volume: &str, mute: &str) -> Option<Volume> {
+    let percent = volume.split('/').find_map(|p| p.trim().strip_suffix('%'))?.trim().parse::<f64>().ok()?;
+    Some(Volume { level: percent.clamp(0.0, 100.0).round() as u8, muted: mute.trim() == "Mute: yes" })
 }
 
 /// When an app's bundle last changed (its `Info.plist`, else the bundle), in seconds since 1970,
@@ -212,7 +310,177 @@ function run(argv) {
 #[cfg(target_os = "macos")]
 pub use mac::{display_off, icons, lock, open, set_muted, set_volume, volume};
 
-#[cfg(not(target_os = "macos"))]
+/// Linux: the sound through PipeWire's `wpctl` (else PulseAudio's `pactl`), an app by GIO's
+/// launcher (`gio launch`, which runs the entry as the desktop's launcher does), the display
+/// off by Mutter's power saving (GNOME), KDE's `kscreen-doctor` or X11's DPMS, and the
+/// session locked by logind, which the desktop's lock screen answers.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    /// The XDG data folders' `applications`, the person's own first.
+    pub fn application_dirs() -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            Some(d) => dirs.push(PathBuf::from(d)),
+            None => dirs.extend(home.iter().map(|h| h.join(".local/share"))),
+        }
+        let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        dirs.extend(shared.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
+        for extra in ["/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"] {
+            dirs.push(PathBuf::from(extra));
+        }
+        if let Some(h) = &home {
+            dirs.push(h.join(".local/share/flatpak/exports/share"));
+        }
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for d in dirs.into_iter().map(|d| d.join("applications")) {
+            if !seen.contains(&d) {
+                seen.push(d);
+            }
+        }
+        seen
+    }
+
+    /// A command's standard output when it ran and succeeded.
+    fn run(program: &str, args: &[&str]) -> Option<String> {
+        let out = Command::new(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn ran(program: &str, args: &[&str]) -> bool {
+        run(program, args).is_some()
+    }
+
+    const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+    const PULSE_SINK: &str = "@DEFAULT_SINK@";
+
+    pub fn volume() -> Option<Volume> {
+        run("wpctl", &["get-volume", SINK]).as_deref().and_then(parse_wpctl).or_else(|| {
+            let level = run("pactl", &["get-sink-volume", PULSE_SINK])?;
+            let mute = run("pactl", &["get-sink-mute", PULSE_SINK]).unwrap_or_default();
+            parse_pactl(&level, &mute)
+        })
+    }
+
+    pub fn set_volume(level: u8) -> Done {
+        let level = level.min(100);
+        let percent = format!("{level}%");
+        if ran("wpctl", &["set-volume", SINK, &percent]) || ran("pactl", &["set-sink-volume", PULSE_SINK, &percent]) {
+            Ok(format!("Volume {level}%."))
+        } else {
+            Err("Couldn’t change the volume.".into())
+        }
+    }
+
+    pub fn set_muted(on: bool) -> Done {
+        let flag = if on { "1" } else { "0" };
+        if ran("wpctl", &["set-mute", SINK, flag]) || ran("pactl", &["set-sink-mute", PULSE_SINK, flag]) {
+            Ok((if on { "Muted." } else { "Unmuted." }).into())
+        } else {
+            Err("Couldn’t change the sound.".into())
+        }
+    }
+
+    /// Opens `path` when it is one of `apps`: the desktop's own launcher entries, so the phone
+    /// can't have any other file run.
+    pub fn open(path: &str, apps: &[App]) -> Done {
+        let Some(app) = apps.iter().find(|a| a.path == path) else {
+            return Err("Only the apps your launcher lists open from your iPhone.".into());
+        };
+        let started = Command::new("gio").args(["launch", &app.path]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        match started {
+            // `gio launch` returns once the app is started; reaped on a thread of its own.
+            Ok(mut child) => {
+                let _ = std::thread::Builder::new().name("magnitor-launch".into()).spawn(move || child.wait());
+                Ok(format!("Opened {}.", app.name))
+            }
+            Err(_) => Err(format!("{} didn’t open.", app.name)),
+        }
+    }
+
+    /// The icon an entry names: a file it names outright, else the theme's (hicolor's) PNG
+    /// nearest 128 pixels, else `/usr/share/pixmaps`'; `None` for an SVG alone, which the phone
+    /// can't draw.
+    pub fn icon_file(entry: &str) -> Option<PathBuf> {
+        let parsed = DesktopEntry::parse(&std::fs::read_to_string(entry).ok()?)?;
+        let icon = parsed.icon;
+        if icon.is_empty() {
+            return None;
+        }
+        let named = Path::new(&icon);
+        if named.is_absolute() {
+            return (named.extension().is_some_and(|e| e == "png") && named.is_file()).then(|| named.to_path_buf());
+        }
+        let mut bases: Vec<PathBuf> = application_dirs().iter().filter_map(|d| d.parent().map(|p| p.join("icons/hicolor"))).collect();
+        bases.dedup();
+        for size in ["128x128", "256x256", "96x96", "64x64", "512x512", "48x48"] {
+            for base in &bases {
+                let file = base.join(size).join("apps").join(format!("{icon}.png"));
+                if file.is_file() {
+                    return Some(file);
+                }
+            }
+        }
+        let pixmap = PathBuf::from("/usr/share/pixmaps").join(format!("{icon}.png"));
+        pixmap.is_file().then_some(pixmap)
+    }
+
+    /// Each entry's icon file as base64, "" for one with no PNG.
+    pub fn icons(paths: &[&str]) -> Vec<String> {
+        paths
+            .iter()
+            .map(|p| icon_file(p).and_then(|f| std::fs::read(f).ok()).filter(|b| b.len() <= 512 * 1024).map(|b| base64(&b)).unwrap_or_default())
+            .collect()
+    }
+
+    pub fn display_off() -> Done {
+        let mutter = ran(
+            "busctl",
+            &["--user", "set-property", "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig", "PowerSaveMode", "i", "1"],
+        );
+        if mutter || ran("kscreen-doctor", &["--dpms", "off"]) || ran("xset", &["dpms", "force", "off"]) {
+            Ok("The display is off.".into())
+        } else {
+            Err("Couldn’t turn the display off.".into())
+        }
+    }
+
+    pub fn lock() -> Done {
+        let gnome = || ran("busctl", &["--user", "call", "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock"]);
+        if ran("loginctl", &["lock-session"]) || gnome() || ran("xdg-screensaver", &["lock"]) {
+            Ok("Locked.".into())
+        } else {
+            Err("Couldn’t lock the screen.".into())
+        }
+    }
+}
+
+/// Standard base64 with padding, as the phone decodes an icon.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{display_off, icons, lock, open, set_muted, set_volume, volume};
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod other {
     use super::*;
     const ONLY: &str = "Only a Mac can be controlled from your iPhone.";
@@ -239,7 +507,7 @@ mod other {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use other::{display_off, icons, lock, open, set_muted, set_volume, volume};
 
 #[cfg(test)]
@@ -267,6 +535,55 @@ mod tests {
         assert_eq!(names, ["Calculator", "notes", "Zed"]);
         assert_eq!(apps[1].path, first.join("notes.app").to_string_lossy());
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn reads_wpctl_and_pactl_volumes() {
+        assert_eq!(parse_wpctl("Volume: 0.40\n"), Some(Volume { level: 40, muted: false }));
+        assert_eq!(parse_wpctl("Volume: 0.07 [MUTED]"), Some(Volume { level: 7, muted: true }));
+        assert_eq!(parse_wpctl("Volume: 1.50"), Some(Volume { level: 100, muted: false }));
+        assert_eq!(parse_wpctl("Error"), None);
+        let level = "Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB\n        balance 0.00";
+        assert_eq!(parse_pactl(level, "Mute: yes\n"), Some(Volume { level: 40, muted: true }));
+        assert_eq!(parse_pactl(level, "Mute: no"), Some(Volume { level: 40, muted: false }));
+        assert_eq!(parse_pactl("", "Mute: no"), None);
+    }
+
+    #[test]
+    fn lists_the_launchers_desktop_entries_once() {
+        let base = std::env::temp_dir().join(format!("magnitor-desktop-{}", std::process::id()));
+        let (own, shared) = (base.join("own"), base.join("shared"));
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        let entry = |name: &str, extra: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nName[fr]=Autre\nExec=run\nIcon=icon\n{extra}\n[Desktop Action new]\nName=New Window\n");
+        std::fs::write(own.join("files.desktop"), entry("My Files", "")).unwrap();
+        std::fs::write(shared.join("files.desktop"), entry("Files", "")).unwrap();
+        std::fs::write(shared.join("calc.desktop"), entry("Calculator", "")).unwrap();
+        std::fs::write(shared.join("hidden.desktop"), entry("Helper", "NoDisplay=true")).unwrap();
+        std::fs::write(shared.join("link.desktop"), "[Desktop Entry]\nType=Link\nName=Site\nURL=x\n").unwrap();
+        std::fs::write(shared.join("notes.txt"), entry("Notes", "")).unwrap();
+        let apps = desktop_apps_in(&[own.clone(), shared.clone(), base.join("missing")]);
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Calculator", "My Files"]);
+        assert_eq!(apps[1].path, own.join("files.desktop").to_string_lossy());
+        assert_eq!(DesktopEntry::parse(&entry("Zed", "")).map(|e| e.icon), Some("icon".into()));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn encodes_base64_as_the_phone_decodes_it() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), "iVBORw0KGgo=");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn opens_only_a_listed_entry() {
+        let apps = [App { name: "Calculator".into(), path: "/usr/share/applications/calc.desktop".into() }];
+        assert!(open("/tmp/run-me.desktop", &apps).is_err());
     }
 
     #[cfg(target_os = "macos")]
